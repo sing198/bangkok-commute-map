@@ -134,11 +134,42 @@ export interface ReachableStation {
   station: Station;
   zone_color: ZoneColor;
   commute_minutes: number;
+  commute_b_minutes?: number;
   one_way_fare_thb: number;
   transfers: number;
   route: RouteResult;
   office_access: AccessLeg;
   station_portal_prices?: StationPortalPrices;
+}
+
+export interface CommuterLeg {
+  origin_station: Station;
+  dest_station: Station;
+  home_access: AccessLeg;
+  office_access: AccessLeg;
+  route: RouteResult;
+  cost: CommuteCostSummary;
+  zone_color: ZoneColor;
+}
+
+export interface BuildingAmenities {
+  score: number;
+  conv_m?: number;
+  conv_th?: string;
+  conv_en?: string;
+  conv_500m?: number;
+  super_m?: number;
+  super_th?: string;
+  super_en?: string;
+  mall_m?: number;
+  mall_th?: string;
+  mall_en?: string;
+  park_m?: number;
+  park_th?: string;
+  park_en?: string;
+  hosp_m?: number;
+  hosp_th?: string;
+  hosp_en?: string;
 }
 
 export type PriceTier = 'verified' | 'portal_building' | 'market_har' | 'market_kaggle' | 'none';
@@ -179,6 +210,14 @@ export interface ListingResult {
   route: RouteResult;
   cost: CommuteCostSummary;
   zone_color: ZoneColor;
+  amenities?: BuildingAmenities;
+  // Populated when searching with Dual-Destination (Couple / Roommate) mode
+  commute_b?: CommuterLeg;
+  combined_monthly_commute_thb?: number;
+  combined_monthly_total_thb?: number;
+  avg_one_way_minutes?: number;
+  max_one_way_minutes?: number;
+  commute_time_diff_minutes?: number;
 }
 
 export interface OfficePoint {
@@ -199,6 +238,7 @@ export interface SearchFilters {
 
 export interface SearchResponse {
   office: OfficePoint;
+  office_b?: OfficePoint;
   params: {
     max_minutes: number;
     max_budget: number;
@@ -218,6 +258,7 @@ export interface SearchResponse {
   total_listings_count: number;
   returned_listings_count: number;
   nearest_office_stations: NearestStation[];
+  nearest_office_b_stations?: NearestStation[];
   reachable_stations: ReachableStation[];
   listings: ListingResult[];
 }

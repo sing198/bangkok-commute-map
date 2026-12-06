@@ -682,3 +682,79 @@ func TestPostGISIntegration_SearchTextAndPinnedCompare(t *testing.T) {
 		t.Errorf("legacy comparison should select the automatic PP House BTS route, got %+v (%v)", legacy.Items, err)
 	}
 }
+
+func TestMergeDualListingResult_AndDualSortingAndFiltering(t *testing.T) {
+	a := ListingResult{
+		ID:               "LST_MID",
+		TitleTH:          "กลางเมืองคอนโด",
+		PropertyType:     "condo",
+		EstimatedRentTHB: 15000,
+		OriginStation:    transit.Station{ID: "BTS_E4", NameTH: "อโศก", LineCode: "BTS_SUK"},
+		Cost:             transit.CommuteCostSummary{OneWayMinutes: 14, MonthlyCommuteTHB: 1200},
+	}
+	b := ListingResult{
+		ID:               "LST_MID",
+		TitleTH:          "กลางเมืองคอนโด",
+		PropertyType:     "condo",
+		EstimatedRentTHB: 15000,
+		OriginStation:    transit.Station{ID: "MRT_BL22", NameTH: "สุขุมวิท", LineCode: "MRT_BL"},
+		Cost:             transit.CommuteCostSummary{OneWayMinutes: 22, MonthlyCommuteTHB: 1500},
+	}
+
+	merged := mergeDualListingResult(a, b)
+	if merged.CommuteB == nil {
+		t.Fatal("expected CommuteB to be populated")
+	}
+	if merged.CombinedMonthlyCommuteTHB != 2700 {
+		t.Errorf("combined commute = %d, want 2700", merged.CombinedMonthlyCommuteTHB)
+	}
+	if merged.CombinedMonthlyTotalTHB != 17700 || merged.MonthlyTotalTHB != 17700 {
+		t.Errorf("combined total = %d (monthly=%d), want 17700", merged.CombinedMonthlyTotalTHB, merged.MonthlyTotalTHB)
+	}
+	if merged.MaxOneWayMinutes != 22 || merged.AvgOneWayMinutes != 18 || merged.CommuteTimeDiffMinutes != 8 {
+		t.Errorf("unexpected dual times: max=%d avg=%d diff=%d", merged.MaxOneWayMinutes, merged.AvgOneWayMinutes, merged.CommuteTimeDiffMinutes)
+	}
+	if merged.ZoneColor != "yellow" {
+		t.Errorf("zone color = %q, want yellow (based on max 22m)", merged.ZoneColor)
+	}
+
+	// OriginLines filter should match either Person A (BTS_SUK) or Person B (MRT_BL).
+	pBlue := NormalizeParams(SearchParams{MaxMinutes: 25, OriginLines: []string{"MRT_BL"}, MaxTotalBudget: 18000})
+	if !matchesSearchFilters(merged, pBlue) {
+		t.Errorf("expected dual listing to match Person B's MRT_BL origin line and combined total cap")
+	}
+	pTooStrict := NormalizeParams(SearchParams{MaxMinutes: 20})
+	if matchesSearchFilters(merged, pTooStrict) {
+		t.Errorf("expected dual listing with Person B at 22m to be excluded by max_minutes=20")
+	}
+
+	// Sorting by "time" in dual mode prefers lower MaxOneWayMinutes (fairness for both commuters).
+	unbalanced := mergeDualListingResult(
+		ListingResult{ID: "LST_UNBAL", Cost: transit.CommuteCostSummary{OneWayMinutes: 5, MonthlyCommuteTHB: 600}},
+		ListingResult{ID: "LST_UNBAL", Cost: transit.CommuteCostSummary{OneWayMinutes: 30, MonthlyCommuteTHB: 1400}},
+	)
+	list := []ListingResult{unbalanced, merged}
+	sortListings(list, "time")
+	if list[0].ID != "LST_MID" {
+		t.Errorf("expected balanced midpoint LST_MID (max 22m) before unbalanced LST_UNBAL (max 30m), got %s", list[0].ID)
+	}
+
+	// Cache key must separate single-office and dual-office searches.
+	singleKey := QuantizedCacheKey(SearchParams{Lat: 13.7367, Lng: 100.5603})
+	dualKey := QuantizedCacheKey(SearchParams{Lat: 13.7367, Lng: 100.5603, HasOfficeB: true, LatB: 13.7285, LngB: 100.5343})
+	if singleKey == dualKey {
+		t.Errorf("expected distinct cache keys for single vs dual office search")
+	}
+}
+
+func TestLoadBuildingAmenities(t *testing.T) {
+	amenities := LoadBuildingAmenities()
+	if len(amenities) < 2500 {
+		t.Fatalf("expected embedded OSM amenities for >=2500 buildings, got %d", len(amenities))
+	}
+	for id, am := range amenities {
+		if am.Score < 0 || am.Score > 100 {
+			t.Fatalf("building %s has out-of-range walkability score %d", id, am.Score)
+		}
+	}
+}

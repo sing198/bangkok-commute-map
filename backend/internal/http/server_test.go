@@ -164,3 +164,24 @@ func TestTransitNetworkEndpoint(t *testing.T) {
 		t.Errorf("expected SRT_RN01|SRT_RW02 to resolve to SRT_LR, got %q", got)
 	}
 }
+
+func TestSearchDualOfficeValidation(t *testing.T) {
+	svc := commute.NewService(nil, nil, nil)
+	router := NewRouter(nil, nil, svc, "*")
+
+	// Providing only lat_b without lng_b must fail fast with 400.
+	req := httptest.NewRequest(http.MethodGet, "/api/commute/search?lat=13.7367&lng=100.5603&lat_b=13.7285", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when lng_b is missing in dual mode, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Out-of-Bangkok lat_b must fail with 400.
+	req2 := httptest.NewRequest(http.MethodGet, "/api/commute/search?lat=13.7367&lng=100.5603&lat_b=18.7883&lng_b=98.9853", nil)
+	rec2 := httptest.NewRecorder()
+	router.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for out-of-Bangkok lat_b, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+}

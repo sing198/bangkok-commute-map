@@ -34,6 +34,7 @@ export async function fetchTransitNetwork(): Promise<TransitNetworkResponse> {
 
 export async function searchCommute(
   office: OfficePoint,
+  officeB: OfficePoint | null,
   filters: SearchFilters,
   sort: SortMode,
   originLines: string,
@@ -53,6 +54,10 @@ export async function searchCommute(
     sort,
     limit: '1200',
   });
+  if (officeB) {
+    qs.set('lat_b', officeB.lat.toFixed(5));
+    qs.set('lng_b', officeB.lng.toFixed(5));
+  }
   if (filters.propertyType !== 'all') qs.set('property_type', filters.propertyType);
   if (originLines) qs.set('origin_lines', originLines);
   if (query) qs.set('q', query);

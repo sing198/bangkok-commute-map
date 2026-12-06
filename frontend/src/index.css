@@ -27,15 +27,37 @@
   }
 }
 
-/* Clean custom range sliders */
+/* Clean custom range sliders with dynamic filled track */
 input[type="range"].bkk-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 6px;
   border-radius: 9999px;
-  background: #e2e8f0;
+  background: linear-gradient(
+    to right,
+    var(--slider-accent, #4f46e5) 0%,
+    var(--slider-accent, #4f46e5) var(--slider-pct, 0%),
+    #e2e8f0 var(--slider-pct, 0%),
+    #e2e8f0 100%
+  );
   outline: none;
-  transition: background 150ms ease;
+  transition: background 120ms ease;
+}
+
+/* Smooth entrance for floating cards & toasts */
+@keyframes bkk-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bkk-animate-in {
+  animation: bkk-slide-up 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 input[type="range"].bkk-slider::-webkit-slider-thumb {
@@ -136,16 +158,18 @@ input[type="range"].bkk-slider::-moz-range-thumb {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: 9999px;
   background: linear-gradient(135deg, #4f46e5, #6366f1);
   color: #ffffff;
   border: 3px solid #ffffff;
   box-shadow: 0 6px 18px rgba(79, 70, 229, 0.48);
   font-weight: 700;
-  font-size: 12px;
-  letter-spacing: -0.01em;
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
 }
 
 .office-pin-pulse::after {
@@ -154,6 +178,36 @@ input[type="range"].bkk-slider::-moz-range-thumb {
   inset: -8px;
   border-radius: 9999px;
   border: 2px solid rgba(79, 70, 229, 0.45);
+  pointer-events: none;
+  animation: bkk-pulse 2s ease-out infinite;
+}
+
+.office-b-pin-pulse {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #e11d48, #f43f5e);
+  color: #ffffff;
+  border: 3px solid #ffffff;
+  box-shadow: 0 6px 18px rgba(225, 29, 72, 0.48);
+  font-weight: 700;
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
+}
+
+.office-b-pin-pulse::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 9999px;
+  border: 2px solid rgba(225, 29, 72, 0.45);
+  pointer-events: none;
   animation: bkk-pulse 2s ease-out infinite;
 }
 

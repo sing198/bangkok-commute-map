@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ListingResult, ReachableStation, Station } from '../types/commute';
+import { getStationDisplayName, useI18n } from '../utils/i18n';
 import {
   getLineMeta,
   getStationShortCode,
@@ -50,6 +51,7 @@ export function TransitLineInfoCard({
   onSelectStation,
   onClose,
 }: TransitLineInfoCardProps) {
+  const { lang, t } = useI18n();
   const meta = getLineMeta(lineKey);
 
   const lineStations = useMemo(() => {
@@ -124,17 +126,19 @@ export function TransitLineInfoCard({
           <div className="min-w-0">
             <div className="inline-flex items-center gap-1 rounded-full bg-black/15 px-2 py-0.5 text-[10px] font-semibold backdrop-blur-xs">
               <TrainFront className="h-3 w-3" />
-              <span>{meta.systemTypeTH}</span>
+              <span>{lang === 'en' ? meta.systemTypeEN : meta.systemTypeTH}</span>
             </div>
             <h3 className="mt-1.5 text-[15px] font-extrabold leading-tight tracking-tight">
-              {meta.nameTH}
+              {lang === 'en' ? meta.nameEN : meta.nameTH}
             </h3>
-            <p className="mt-0.5 text-[11px] opacity-90">{meta.nameEN}</p>
+            <p className="mt-0.5 text-[11px] opacity-90">
+              {lang === 'en' ? meta.nameTH : meta.nameEN}
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="ปิดข้อมูลสายรถไฟฟ้า"
+            aria-label={t('ปิดข้อมูลสายรถไฟฟ้า', 'Close transit line details')}
             className="shrink-0 rounded-full bg-black/15 p-1.5 transition hover:bg-black/25"
           >
             <X className="h-4 w-4" />
@@ -143,7 +147,7 @@ export function TransitLineInfoCard({
 
         <div className="mt-2.5 flex items-center gap-1.5 rounded-xl bg-black/15 px-2.5 py-1.5 text-[11px] font-medium">
           <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 opacity-85" />
-          <span className="truncate">{meta.terminalsTH}</span>
+          <span className="truncate">{lang === 'en' ? meta.terminalsEN : meta.terminalsTH}</span>
         </div>
       </div>
 
@@ -159,7 +163,7 @@ export function TransitLineInfoCard({
           }`}
         >
           <Filter className="h-3.5 w-3.5" />
-          {filterOnly ? 'กำลังกรองสายนี้ ✓' : 'เฉพาะที่พักสายนี้'}
+          {filterOnly ? t('กำลังกรองสายนี้ ✓', 'Filtering line ✓') : t('เฉพาะที่พักสายนี้', 'Only this line')}
         </button>
         <button
           type="button"
@@ -167,7 +171,7 @@ export function TransitLineInfoCard({
           className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
         >
           <Maximize2 className="h-3.5 w-3.5" />
-          ซูมดูทั้งสาย
+          {t('ซูมดูทั้งสาย', 'Zoom full line')}
         </button>
       </div>
 
@@ -178,12 +182,12 @@ export function TransitLineInfoCard({
           <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2">
             <div className="flex items-center gap-1 text-[10px] text-slate-400">
               <TrainFront className="h-3 w-3" />
-              สถานีทั้งหมด
+              {t('สถานีทั้งหมด', 'Total stations')}
             </div>
             <div className="mt-0.5 font-bold text-slate-900 tabular-nums">
-              {lineStations.length} สถานี{' '}
+              {lineStations.length} {t('สถานี', 'stops')}{' '}
               <span className="text-[10px] font-semibold text-emerald-600">
-                (ถึงทัน {stats.reachableCount})
+                ({t('ถึงทัน', 'reachable')} {stats.reachableCount})
               </span>
             </div>
           </div>
@@ -191,30 +195,30 @@ export function TransitLineInfoCard({
           <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2">
             <div className="flex items-center gap-1 text-[10px] text-slate-400">
               <Ticket className="h-3 w-3" />
-              อัตราค่าโดยสาร
+              {t('อัตราค่าโดยสาร', 'Fare range')}
             </div>
             <div className="mt-0.5 font-bold text-slate-900 tabular-nums">
-              {meta.fareRangeTH}
+              {lang === 'en' ? meta.fareRangeEN : meta.fareRangeTH}
             </div>
           </div>
 
           <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2">
             <div className="flex items-center gap-1 text-[10px] text-slate-400">
               <Clock className="h-3 w-3" />
-              เวลาให้บริการ
+              {t('เวลาให้บริการ', 'Operating hours')}
             </div>
             <div className="mt-0.5 font-bold text-slate-900 tabular-nums">
-              {meta.operatingHours} น.
+              {meta.operatingHours}{lang === 'th' ? ' น.' : ''}
             </div>
           </div>
 
           <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2">
             <div className="flex items-center gap-1 text-[10px] text-slate-400">
               <Building2 className="h-3 w-3" />
-              ที่พักบนสายนี้ในผลลัพธ์
+              {t('ที่พักบนสายนี้ในผลลัพธ์', 'Matching places')}
             </div>
             <div className="mt-0.5 font-bold text-indigo-700 tabular-nums">
-              {stats.lineListingCount.toLocaleString()} แห่ง
+              {stats.lineListingCount.toLocaleString()} {t('แห่ง', 'places')}
             </div>
           </div>
         </div>
@@ -223,17 +227,23 @@ export function TransitLineInfoCard({
         {(stats.condoMedian > 0 || stats.aptMedian > 0) && (
           <div className="rounded-xl border border-teal-100 bg-teal-50/60 px-3 py-2 text-[11px]">
             <div className="text-[10px] font-semibold text-teal-800">
-              ค่าเช่ากลางตามสถานีที่ถึงทันเวลาบนสายนี้
+              {t('ค่าเช่ากลางตามสถานีที่ถึงทันเวลาบนสายนี้', 'Median monthly rent along reachable stations')}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
               {stats.condoMedian > 0 && (
                 <span className="text-slate-700">
-                  คอนโด <strong className="text-sky-800">~฿{stats.condoMedian.toLocaleString()}/ด.</strong>
+                  {t('คอนโด', 'Condo')}{' '}
+                  <strong className="text-sky-800">
+                    ~฿{stats.condoMedian.toLocaleString()}{t('/ด.', '/mo')}
+                  </strong>
                 </span>
               )}
               {stats.aptMedian > 0 && (
                 <span className="text-slate-700">
-                  อพาร์ตเมนต์ <strong className="text-teal-800">~฿{stats.aptMedian.toLocaleString()}/ด.</strong>
+                  {t('อพาร์ตเมนต์', 'Apartment')}{' '}
+                  <strong className="text-teal-800">
+                    ~฿{stats.aptMedian.toLocaleString()}{t('/ด.', '/mo')}
+                  </strong>
                 </span>
               )}
             </div>
@@ -241,13 +251,13 @@ export function TransitLineInfoCard({
         )}
 
         {/* Key Interchanges */}
-        {meta.interchangesTH.length > 0 && (
+        {(lang === 'en' ? meta.interchangesEN : meta.interchangesTH).length > 0 && (
           <div>
             <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              จุดเชื่อมต่อสำคัญ
+              {t('จุดเชื่อมต่อสำคัญ', 'Key interchanges')}
             </div>
             <div className="flex flex-wrap gap-1">
-              {meta.interchangesTH.map((ic) => (
+              {(lang === 'en' ? meta.interchangesEN : meta.interchangesTH).map((ic) => (
                 <span
                   key={ic}
                   className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600"
@@ -263,9 +273,11 @@ export function TransitLineInfoCard({
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              รายชื่อสถานีตามเส้นทาง ({lineStations.length})
+              {t(`รายชื่อสถานีตามเส้นทาง (${lineStations.length})`, `Stations along line (${lineStations.length})`)}
             </span>
-            <span className="text-[10px] text-indigo-600">คลิกเพื่อตั้งเป็นจุดหมาย</span>
+            <span className="text-[10px] text-indigo-600">
+              {t('คลิกเพื่อตั้งเป็นจุดหมาย', 'Click to set office')}
+            </span>
           </div>
 
           <div className="relative space-y-0.5 pl-4">
@@ -312,7 +324,7 @@ export function TransitLineInfoCard({
 
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-semibold text-slate-800 group-hover:text-indigo-700">
-                      {st.name_th}
+                      {getStationDisplayName(st, lang)}
                     </div>
                   </div>
 
@@ -326,7 +338,7 @@ export function TransitLineInfoCard({
                             : 'bg-orange-50 text-orange-700'
                       }`}
                     >
-                      {rs.commute_minutes} น.
+                      {rs.commute_minutes} {t('น.', 'm')}
                     </span>
                   )}
                 </button>

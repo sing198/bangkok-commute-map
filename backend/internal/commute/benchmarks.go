@@ -131,3 +131,45 @@ func LoadPortalPrices() PortalPriceStore {
 	}
 	return store
 }
+
+// BuildingAmenities holds factual nearby OpenStreetMap POI proximity and walkability score (0-100) for a building.
+type BuildingAmenities struct {
+	Score         int    `json:"score"`
+	ConvM         int    `json:"conv_m,omitempty"`
+	ConvTH        string `json:"conv_th,omitempty"`
+	ConvEN        string `json:"conv_en,omitempty"`
+	Conv500M      int    `json:"conv_500m,omitempty"`
+	SuperM        int    `json:"super_m,omitempty"`
+	SuperTH       string `json:"super_th,omitempty"`
+	SuperEN       string `json:"super_en,omitempty"`
+	MallM         int    `json:"mall_m,omitempty"`
+	MallTH        string `json:"mall_th,omitempty"`
+	MallEN        string `json:"mall_en,omitempty"`
+	ParkM         int    `json:"park_m,omitempty"`
+	ParkTH        string `json:"park_th,omitempty"`
+	ParkEN        string `json:"park_en,omitempty"`
+	HospM         int    `json:"hosp_m,omitempty"`
+	HospTH        string `json:"hosp_th,omitempty"`
+	HospEN        string `json:"hosp_en,omitempty"`
+}
+
+type buildingAmenitiesFile struct {
+	Buildings map[string]BuildingAmenities `json:"buildings"`
+}
+
+// LoadBuildingAmenities loads embedded OpenStreetMap POI proximity scores from listing_amenities.json.
+func LoadBuildingAmenities() map[string]BuildingAmenities {
+	out := make(map[string]BuildingAmenities)
+	raw, err := fs.ReadFile(data.FS, "listing_amenities.json")
+	if err != nil {
+		return out
+	}
+	var parsed buildingAmenitiesFile
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return out
+	}
+	for id, entry := range parsed.Buildings {
+		out[id] = entry
+	}
+	return out
+}

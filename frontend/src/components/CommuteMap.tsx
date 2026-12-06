@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   ChevronDown,
@@ -22,6 +22,11 @@ import {
   type Station,
   type ZoneColor,
 } from '../types/commute';
+import {
+  getListingDisplayTitle,
+  getStationDisplayName,
+  useI18n,
+} from '../utils/i18n';
 import { formatRentSnapshotDate, getListingRentRange } from '../utils/rentPricing';
 import {
   TRANSIT_LINES,
@@ -31,11 +36,19 @@ import {
   resolveRouteSegmentLineKey,
   type TransitLineKey,
 } from '../utils/transitLines';
-import { TransitLineInfoCard } from './TransitLineInfoCard';
+const TransitLineInfoCard = lazy(() =>
+  import('./TransitLineInfoCard').then((m) => ({ default: m.TransitLineInfoCard }))
+);
+const SelectedListingMapCard = lazy(() =>
+  import('./SelectedListingMapCard').then((m) => ({ default: m.SelectedListingMapCard }))
+);
 
 interface CommuteMapProps {
   office: OfficePoint;
+  officeB: OfficePoint | null;
+  activeOfficeSlot: 'A' | 'B';
   onMoveOffice: (next: OfficePoint) => void;
+  onMoveOfficeB: (next: OfficePoint) => void;
   onLocateUser: (next: OfficePoint) => void;
   onSelectStation: (station: Station) => void;
   allStations: Station[];
@@ -54,15 +67,28 @@ interface CommuteMapProps {
   listings: ListingResult[];
   selectedListingId: string | null;
   onSelectListing: (listing: ListingResult) => void;
+  onClearSelectedListing: () => void;
   compareIds: string[];
+  onToggleCompare: (id: string) => void;
+  savedIds: Set<string>;
+  onToggleSave: (listing: ListingResult) => void;
+  loading: boolean;
+  totalListingsCount: number;
+  focusTarget: { lat: number; lng: number; tick: number } | null;
 }
 
 type MapStyleKey = 'street' | 'minimal' | 'satellite';
 
-const MAP_STYLE_OPTIONS: Array<{ key: MapStyleKey; label: string; desc: string }> = [
-  { key: 'street', label: 'แผนที่', desc: 'ถนน + ชื่อซอยไทย' },
-  { key: 'minimal', label: 'มินิมอล', desc: 'พื้นเทาอ่อน เน้นสายรถไฟฟ้า' },
-  { key: 'satellite', label: 'ดาวเทียม', desc: 'ภาพถ่ายดาวเทียม + ถนน' },
+const MAP_STYLE_OPTIONS: Array<{
+  key: MapStyleKey;
+  labelTH: string;
+  labelEN: string;
+  descTH: string;
+  descEN: string;
+}> = [
+  { key: 'street', labelTH: 'แผนที่', labelEN: 'Street', descTH: 'ถนน + ชื่อซอยไทย', descEN: 'OpenStreetMap streets' },
+  { key: 'minimal', labelTH: 'มินิมอล', labelEN: 'Minimal', descTH: 'พื้นเทาอ่อน เน้นสายรถไฟฟ้า', descEN: 'Light canvas for rail lines' },
+  { key: 'satellite', labelTH: 'ดาวเทียม', labelEN: 'Satellite', descTH: 'ภาพถ่ายดาวเทียม + ถนน', descEN: 'Satellite imagery + roads' },
 ];
 
 const ZONE_HEX: Record<ZoneColor, string> = {
@@ -74,7 +100,10 @@ const ZONE_HEX: Record<ZoneColor, string> = {
 
 export function CommuteMap({
   office,
+  officeB,
+  activeOfficeSlot,
   onMoveOffice,
+  onMoveOfficeB,
   onLocateUser,
   onSelectStation,
   allStations,
@@ -93,13 +122,22 @@ export function CommuteMap({
   listings,
   selectedListingId,
   onSelectListing,
+  onClearSelectedListing,
   compareIds,
+  onToggleCompare,
+  savedIds,
+  onToggleSave,
+  loading,
+  totalListingsCount,
+  focusTarget,
 }: CommuteMapProps) {
+  const { lang, t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const baseLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const canvasRendererRef = useRef<L.Canvas | null>(null);
   const officeMarkerRef = useRef<L.Marker | null>(null);
+  const officeBMarkerRef = useRef<L.Marker | null>(null);
   const zonesLayerRef = useRef<L.LayerGroup | null>(null);
   const linesLayerRef = useRef<L.LayerGroup | null>(null);
   const listingsLayerRef = useRef<L.LayerGroup | null>(null);
@@ -107,9 +145,13 @@ export function CommuteMap({
   const userLocationLayerRef = useRef<L.LayerGroup | null>(null);
   const linePinLayerRef = useRef<L.LayerGroup | null>(null);
   const onMoveOfficeRef = useRef(onMoveOffice);
+  const onMoveOfficeBRef = useRef(onMoveOfficeB);
+  const activeOfficeSlotRef = useRef(activeOfficeSlot);
+  const officeBRef = useRef(officeB);
   const onSelectStationRef = useRef(onSelectStation);
   const onInspectLineRef = useRef(onInspectLine);
   const skipNextPanRef = useRef(false);
+  const prevHasOfficeBRef = useRef(Boolean(officeB));
   const [barExpanded, setBarExpanded] = useState(true);
   const [mapStyle, setMapStyle] = useState<MapStyleKey>('street');
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
@@ -130,6 +172,9 @@ export function CommuteMap({
   } | null>(null);
 
   onMoveOfficeRef.current = onMoveOffice;
+  onMoveOfficeBRef.current = onMoveOfficeB;
+  activeOfficeSlotRef.current = activeOfficeSlot;
+  officeBRef.current = officeB;
   onSelectStationRef.current = onSelectStation;
   onInspectLineRef.current = onInspectLine;
 
@@ -184,8 +229,8 @@ export function CommuteMap({
     const officeIcon = L.divIcon({
       className: '',
       html: `<div class="office-pin-pulse" title="ลากเพื่อย้ายจุดออฟฟิศ">งาน</div>`,
-      iconSize: [34, 34],
-      iconAnchor: [17, 17],
+      iconSize: [44, 44],
+      iconAnchor: [22, 22],
     });
 
     const marker = L.marker([office.lat, office.lng], {
@@ -201,7 +246,11 @@ export function CommuteMap({
 
     map.on('click', (e: L.LeafletMouseEvent) => {
       setStyleMenuOpen(false);
-      onMoveOfficeRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
+      if (officeBRef.current && activeOfficeSlotRef.current === 'B') {
+        onMoveOfficeBRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
+      } else {
+        onMoveOfficeRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
+      }
     });
 
     officeMarkerRef.current = marker;
@@ -214,6 +263,10 @@ export function CommuteMap({
 
     return () => {
       resizeObserver.disconnect();
+      if (officeBMarkerRef.current) {
+        officeBMarkerRef.current.remove();
+        officeBMarkerRef.current = null;
+      }
       map.remove();
       mapRef.current = null;
       baseLayerGroupRef.current = null;
@@ -288,7 +341,7 @@ export function CommuteMap({
     }
   }, [mapStyle]);
 
-  // Update office marker & pan smoothly when office changes
+  // Update office A marker & pan smoothly when office changes
   useEffect(() => {
     if (!mapRef.current || !officeMarkerRef.current) return;
     officeMarkerRef.current.setLatLng([office.lat, office.lng]);
@@ -296,8 +349,83 @@ export function CommuteMap({
       skipNextPanRef.current = false;
       return;
     }
-    mapRef.current.panTo([office.lat, office.lng], { animate: true, duration: 0.4 });
-  }, [office.lat, office.lng]);
+    if (!officeB) {
+      mapRef.current.panTo([office.lat, office.lng], { animate: true, duration: 0.4 });
+    }
+  }, [office.lat, office.lng, officeB]);
+
+  // Update Office A label ("งาน" vs "งาน A") and render draggable Office B marker in Dual Mode
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !officeMarkerRef.current) return;
+
+    const isDual = Boolean(officeB);
+    const labelA = lang === 'en' ? (isDual ? 'Work A' : 'Work') : isDual ? 'งาน A' : 'งาน';
+    const labelB = lang === 'en' ? 'Work B' : 'งาน B';
+    officeMarkerRef.current.setIcon(
+      L.divIcon({
+        className: '',
+        html: `<div class="office-pin-pulse" title="${lang === 'en' ? 'Drag to move office pin' : 'ลากเพื่อย้ายจุดออฟฟิศ'}">${labelA}</div>`,
+        iconSize: [44, 44],
+        iconAnchor: [22, 22],
+      })
+    );
+    officeMarkerRef.current.setZIndexOffset(isDual && activeOfficeSlot === 'B' ? 990 : 1020);
+
+    if (officeB) {
+      const iconB = L.divIcon({
+        className: '',
+        html: `<div class="office-b-pin-pulse" title="${lang === 'en' ? 'Drag to move Office B' : 'ลากเพื่อย้ายจุดออฟฟิศ B'}">${labelB}</div>`,
+        iconSize: [44, 44],
+        iconAnchor: [22, 22],
+      });
+      if (!officeBMarkerRef.current) {
+        const markerB = L.marker([officeB.lat, officeB.lng], {
+          icon: iconB,
+          draggable: true,
+          zIndexOffset: activeOfficeSlot === 'B' ? 1020 : 990,
+        }).addTo(map);
+        markerB.on('dragend', () => {
+          const pos = markerB.getLatLng();
+          onMoveOfficeBRef.current({ lat: pos.lat, lng: pos.lng });
+        });
+        officeBMarkerRef.current = markerB;
+      } else {
+        officeBMarkerRef.current.setLatLng([officeB.lat, officeB.lng]);
+        officeBMarkerRef.current.setIcon(iconB);
+        officeBMarkerRef.current.setZIndexOffset(activeOfficeSlot === 'B' ? 1020 : 990);
+      }
+
+      // When dual mode is freshly turned on, fit both A & B cleanly in view
+      if (!prevHasOfficeBRef.current) {
+        const bounds = L.latLngBounds([
+          [office.lat, office.lng],
+          [officeB.lat, officeB.lng],
+        ]);
+        map.fitBounds(bounds.pad(0.35), {
+          paddingTopLeft: [48, 108],
+          paddingBottomRight: [48, 56],
+          maxZoom: 13,
+          animate: true,
+          duration: 0.5,
+        });
+      }
+    } else if (officeBMarkerRef.current) {
+      officeBMarkerRef.current.remove();
+      officeBMarkerRef.current = null;
+    }
+    prevHasOfficeBRef.current = isDual;
+  }, [office.lat, office.lng, officeB, activeOfficeSlot, lang]);
+
+  // Fly smoothly to a specific building when picked from Sweet-Spot Chart or Shortlist Modal
+  useEffect(() => {
+    if (!mapRef.current || !focusTarget) return;
+    const zoom = Math.max(mapRef.current.getZoom(), 14);
+    mapRef.current.flyTo([focusTarget.lat, focusTarget.lng], zoom, {
+      animate: true,
+      duration: 0.55,
+    });
+  }, [focusTarget]);
 
   // Render full Bangkok rail transit lines with official colors (Red, Green, Gold, Blue, Purple, Yellow, Pink, ARL)
   useEffect(() => {
@@ -581,11 +709,17 @@ export function CommuteMap({
       }
       const benchLine = portalLines.length > 0 ? `<br/>${portalLines.join('<br/>')}` : '';
 
+      const commuteInfo =
+        rs.commute_b_minutes !== undefined
+          ? `ถึงงาน A ~<strong>${rs.commute_minutes} น.</strong> • ถึงงาน B ~<strong>${rs.commute_b_minutes} น.</strong>`
+          : `ถึงออฟฟิศ ~<strong>${rs.commute_minutes} นาที</strong> • ค่าโดยสาร ฿${rs.one_way_fare_thb} ${
+              rs.transfers > 0 ? `• เปลี่ยนสาย ${rs.transfers} ครั้ง` : '• ต่อเดียว'
+            }`;
+
       circle.bindTooltip(
         `<div style="font-size:12px;line-height:1.4">
           <strong>${opLabel} ${rs.station.name_th}</strong> (${rs.station.name_en})<br/>
-          ถึงออฟฟิศ ~<strong>${rs.commute_minutes} นาที</strong> • ค่าโดยสาร ฿${rs.one_way_fare_thb}
-          ${rs.transfers > 0 ? `• เปลี่ยนสาย ${rs.transfers} ครั้ง` : '• ต่อเดียว'}${benchLine}
+          ${commuteInfo}${benchLine}
         </div>`,
         { direction: 'top', sticky: true }
       );
@@ -603,6 +737,8 @@ export function CommuteMap({
     for (const item of listings) {
       const isSelected = item.id === selectedListingId;
       const isCompared = compareIds.includes(item.id);
+      const isSaved = savedIds.has(item.id);
+      const isDual = Boolean(item.commute_b);
       const rent = getListingRentRange(item);
       const isVerified = rent !== null && item.price_status === 'verified';
       const isBuildingMarket = rent !== null && !isVerified;
@@ -615,15 +751,17 @@ export function CommuteMap({
         : item.home_access.distance_source === 'osrm_foot'
           ? `เดินตามถนน ${item.home_access.distance_m} ม.`
           : `~${item.home_access.distance_m} ม.`;
-      const commute = item.cost.monthly_commute_thb;
-      let priceLine = `<div>ค่าเดินทาง <strong>฿${commute.toLocaleString()}/ด.</strong></div>`;
+      const commute = isDual
+        ? item.combined_monthly_commute_thb ?? item.cost.monthly_commute_thb
+        : item.cost.monthly_commute_thb;
+      let priceLine = `<div>${isDual ? 'ค่าเดินทางรวม 2 คน' : 'ค่าเดินทาง'} <strong>฿${commute.toLocaleString()}/ด.</strong></div>`;
       if (rent) {
         const total = item.monthly_total_thb ?? rent.median + commute;
         const source = rent.source.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const snapshot = formatRentSnapshotDate(rent.updatedAt);
         const label = isVerified ? source : `ค่าเช่าอ้างอิง (${source})`;
         priceLine = `<div>${label} <strong>฿${rent.median.toLocaleString()}/ด.</strong>${snapshot ? ` · ${snapshot}` : ''}</div>`;
-        priceLine += `<div>เช่า + เดินทาง <strong>${isVerified ? '' : '~'}฿${total.toLocaleString()}/ด.</strong></div>`;
+        priceLine += `<div>${isDual ? 'เช่า + เดินทาง 2 คน' : 'เช่า + เดินทาง'} <strong>${isVerified ? '' : '~'}฿${total.toLocaleString()}/ด.</strong></div>`;
         if (rent.min < rent.max) {
           priceLine += `<div>ช่วงยอดรวม ฿${(rent.min + commute).toLocaleString()}–฿${(rent.max + commute).toLocaleString()}/ด.</div>`;
         }
@@ -633,26 +771,41 @@ export function CommuteMap({
 
       const marker = L.circleMarker([item.lat, item.lng], {
         renderer,
-        radius: isSelected ? 9 : isCompared ? 8 : isVerified ? 6.5 : isBuildingMarket ? 6 : 5,
+        radius: isSelected ? 9 : isCompared || isSaved ? 8 : isVerified ? 6.5 : isBuildingMarket ? 6 : 5,
         color: isSelected
           ? '#1e1b4b'
-          : isCompared
-            ? '#4f46e5'
-            : isVerified
-              ? '#059669'
-              : isBuildingMarket
-                ? '#0d9488'
-                : '#ffffff',
-        weight: isSelected || isCompared ? 3 : 1.75,
+          : isSaved
+            ? '#e11d48'
+            : isCompared
+              ? '#4f46e5'
+              : isVerified
+                ? '#059669'
+                : isBuildingMarket
+                  ? '#0d9488'
+                  : '#ffffff',
+        weight: isSelected || isCompared || isSaved ? 3 : 1.75,
         fillColor: color,
-        fillOpacity: isSelected || isCompared ? 1 : 0.88,
+        fillOpacity: isSelected || isCompared || isSaved ? 1 : 0.88,
       });
+
+      const titleText = getListingDisplayTitle(item, lang);
+      const stName = getStationDisplayName(item.origin_station, lang);
+      const walkScoreLine = item.amenities
+        ? `<div style="font-size:10px;color:#059669;font-weight:600;margin-top:1px">${
+            lang === 'en' ? `Walkability ${item.amenities.score}/100` : `คะแนนทำเล ${item.amenities.score}/100`
+          }${item.amenities.conv_m ? ` • 7-11/Shop ${item.amenities.conv_m}m` : ''}</div>`
+        : '';
+
+      const commuteSubLine = item.commute_b
+        ? `<span style="color:#4338ca;font-weight:700">${lang === 'en' ? 'A' : 'งาน A'}: ${item.cost.one_way_minutes} ${lang === 'en' ? 'min' : 'น.'}</span> • <span style="color:#be123c;font-weight:700">${lang === 'en' ? 'B' : 'งาน B'}: ${item.commute_b.cost.one_way_minutes} ${lang === 'en' ? 'min' : 'น.'}</span>`
+        : `${item.cost.one_way_minutes} ${lang === 'en' ? 'min/trip' : 'นาที/เที่ยว'} • ${isDirect ? walkLabel : `${opLabel} ${stName} (${walkLabel})`}`;
 
       marker.bindTooltip(
         `<div style="font-size:12px;line-height:1.4">
-          <div style="font-weight:700">${item.title_th}</div>
+          <div style="font-weight:700">${isSaved ? '❤️ ' : ''}${titleText}</div>
           ${priceLine}
-          <div style="font-size:11px;color:#334155">${item.cost.one_way_minutes} นาที/เที่ยว • ${isDirect ? walkLabel : `${opLabel} ${item.origin_station.name_th} (${walkLabel})`}</div>
+          <div style="font-size:11px;color:#334155">${commuteSubLine}</div>
+          ${walkScoreLine}
         </div>`,
         { direction: 'top', offset: [0, -6] }
       );
@@ -664,9 +817,9 @@ export function CommuteMap({
 
       marker.addTo(layer);
     }
-  }, [listings, selectedListingId, compareIds, onSelectListing]);
+  }, [listings, selectedListingId, compareIds, savedIds, onSelectListing, lang]);
 
-  // Draw highlighted multi-color transit route for the currently selected listing
+  // Draw highlighted multi-color transit route(s) for the currently selected listing (supports Dual A + B!)
   useEffect(() => {
     const layer = routeLayerRef.current;
     if (!layer) return;
@@ -676,79 +829,121 @@ export function CommuteMap({
     const selected = listings.find((l) => l.id === selectedListingId);
     if (!selected) return;
 
-    // Direct door-to-door line when no rail ride is needed (same nearest station)
-    if (selected.route.station_ids.length <= 1) {
+    const drawRouteLeg = (
+      targetOffice: OfficePoint,
+      originStation: Station,
+      destStation: Station,
+      stationIds: string[],
+      variant: 'A' | 'B'
+    ) => {
+      const feederColor = variant === 'B' ? '#e11d48' : '#334155';
+      const haloColor = variant === 'B' ? '#ffe4e6' : '#ffffff';
+
+      if (stationIds.length <= 1) {
+        L.polyline(
+          [
+            [selected.lat, selected.lng],
+            [targetOffice.lat, targetOffice.lng],
+          ],
+          {
+            color: variant === 'B' ? '#e11d48' : '#4f46e5',
+            weight: 3.5,
+            dashArray: variant === 'B' ? '4, 7' : '6, 6',
+            opacity: 0.92,
+          }
+        ).addTo(layer);
+        return;
+      }
+
+      // Home -> Origin station feeder leg
       L.polyline(
         [
           [selected.lat, selected.lng],
-          [office.lat, office.lng],
+          [originStation.lat, originStation.lng],
         ],
-        { color: '#4f46e5', weight: 3.5, dashArray: '6, 6', opacity: 0.9 }
+        { color: feederColor, weight: 3, dashArray: '5, 6', opacity: 0.88 }
       ).addTo(layer);
-      return;
-    }
 
-    // Home -> Origin station feeder leg
-    L.polyline(
-      [
-        [selected.lat, selected.lng],
-        [selected.origin_station.lat, selected.origin_station.lng],
-      ],
-      { color: '#334155', weight: 3, dashArray: '5, 6', opacity: 0.85 }
-    ).addTo(layer);
+      // Rail legs colored by each transit line's official color
+      for (let i = 0; i < stationIds.length - 1; i++) {
+        const a = stationsById.get(stationIds[i]);
+        const b = stationsById.get(stationIds[i + 1]);
+        if (!a || !b) continue;
 
-    // Rail legs colored by each transit line's official color
-    const ids = selected.route.station_ids;
-    for (let i = 0; i < ids.length - 1; i++) {
-      const a = stationsById.get(ids[i]);
-      const b = stationsById.get(ids[i + 1]);
-      if (!a || !b) continue;
+        const isCrossSystemTransfer = a.operator !== b.operator;
+        const coords: [number, number][] = [
+          [a.lat, a.lng],
+          [b.lat, b.lng],
+        ];
 
-      const isCrossSystemTransfer = a.operator !== b.operator;
-      const coords: [number, number][] = [
-        [a.lat, a.lng],
-        [b.lat, b.lng],
-      ];
-
-      if (isCrossSystemTransfer) {
-        L.polyline(coords, {
-          color: '#ffffff',
-          weight: 7,
-          opacity: 0.9,
-        }).addTo(layer);
-        L.polyline(coords, {
-          color: '#334155',
-          weight: 3.5,
-          dashArray: '4, 5',
-          opacity: 0.95,
-        }).addTo(layer);
-      } else {
-        const lineKey = resolveRouteSegmentLineKey(a, b);
-        const meta = getLineMeta(lineKey);
-        L.polyline(coords, {
-          color: '#ffffff',
-          weight: 9.5,
-          opacity: 0.95,
-          lineCap: 'round',
-        }).addTo(layer);
-        L.polyline(coords, {
-          color: meta.color,
-          weight: 6,
-          opacity: 1,
-          lineCap: 'round',
-        }).addTo(layer);
+        if (isCrossSystemTransfer) {
+          L.polyline(coords, {
+            color: haloColor,
+            weight: 7,
+            opacity: 0.9,
+          }).addTo(layer);
+          L.polyline(coords, {
+            color: feederColor,
+            weight: 3.5,
+            dashArray: '4, 5',
+            opacity: 0.95,
+          }).addTo(layer);
+        } else {
+          const lineKey = resolveRouteSegmentLineKey(a, b);
+          const meta = getLineMeta(lineKey);
+          L.polyline(coords, {
+            color: haloColor,
+            weight: variant === 'B' ? 10.5 : 9.5,
+            opacity: 0.95,
+            lineCap: 'round',
+          }).addTo(layer);
+          if (variant === 'B') {
+            L.polyline(coords, {
+              color: '#e11d48',
+              weight: 7.5,
+              opacity: 0.65,
+              lineCap: 'round',
+            }).addTo(layer);
+          }
+          L.polyline(coords, {
+            color: meta.color,
+            weight: variant === 'B' ? 4.5 : 6,
+            dashArray: variant === 'B' ? '8, 6' : undefined,
+            opacity: 1,
+            lineCap: 'round',
+          }).addTo(layer);
+        }
       }
+
+      // Dest station -> Office feeder leg
+      L.polyline(
+        [
+          [destStation.lat, destStation.lng],
+          [targetOffice.lat, targetOffice.lng],
+        ],
+        { color: feederColor, weight: 3, dashArray: '5, 6', opacity: 0.88 }
+      ).addTo(layer);
+    };
+
+    // Draw Person B first (so Person A sits crisply on top if segments overlap)
+    if (selected.commute_b && officeB) {
+      drawRouteLeg(
+        officeB,
+        selected.commute_b.origin_station,
+        selected.commute_b.dest_station,
+        selected.commute_b.route.station_ids,
+        'B'
+      );
     }
 
-    // Dest station -> Office feeder leg
-    L.polyline(
-      [
-        [selected.dest_station.lat, selected.dest_station.lng],
-        [office.lat, office.lng],
-      ],
-      { color: '#334155', weight: 3, dashArray: '5, 6', opacity: 0.85 }
-    ).addTo(layer);
-  }, [selectedListingId, listings, stationsById, office.lat, office.lng]);
+    drawRouteLeg(
+      office,
+      selected.origin_station,
+      selected.dest_station,
+      selected.route.station_ids,
+      'A'
+    );
+  }, [selectedListingId, listings, stationsById, office.lat, office.lng, officeB]);
 
   // Render Google Maps-style blue dot + GPS accuracy ring when user locates themselves
   useEffect(() => {
@@ -914,20 +1109,20 @@ export function CommuteMap({
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Floating Transit Line Highlight Bar (Red, Green, Gold, Blue, Purple, Yellow, Pink, ARL) */}
-      <div className="absolute left-3 right-3 top-3 z-[450] max-w-[700px]">
-        <div className="rounded-2xl border border-slate-200/80 bg-white/90 shadow-lg shadow-slate-900/5 backdrop-blur-md">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+      {/* Floating Transit Line Highlight Bar (compact single-row glass bar so more of Bangkok breathes) */}
+      <div className="absolute left-3 right-3 top-3 z-[450] max-w-[780px]">
+        <div className="rounded-2xl border border-slate-200/80 bg-white/92 shadow-lg shadow-slate-900/6 backdrop-blur-md">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
             <button
               type="button"
               onClick={() => setBarExpanded((prev) => !prev)}
               className="flex items-center gap-1.5 text-xs font-bold text-slate-800 transition hover:text-indigo-700"
             >
               <Layers className="h-3.5 w-3.5 text-indigo-600" />
-              <span>เส้นทางรถไฟฟ้า</span>
+              <span>{t('เส้นทางรถไฟฟ้า', 'Rail Lines')}</span>
               {highlightedLines.length > 0 && (
                 <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
-                  {highlightedLines.length} สาย
+                  {highlightedLines.length} {t('สาย', 'lines')}
                 </span>
               )}
               {barExpanded ? (
@@ -938,6 +1133,17 @@ export function CommuteMap({
             </button>
 
             <div className="flex items-center gap-1.5">
+              {loading ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  {t('กำลังอัปเดต...', 'Updating...')}
+                </span>
+              ) : (
+                <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-slate-600 sm:inline-flex">
+                  {totalListingsCount.toLocaleString()} {t('ที่พัก', 'places')}
+                </span>
+              )}
+
               {highlightedLines.length > 0 && (
                 <>
                   <button
@@ -950,7 +1156,7 @@ export function CommuteMap({
                     }`}
                   >
                     <Filter className="h-3 w-3" />
-                    เฉพาะสายนี้
+                    {t('เฉพาะสายนี้', 'This line only')}
                   </button>
                   <button
                     type="button"
@@ -958,7 +1164,7 @@ export function CommuteMap({
                     className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    ทุกสาย
+                    {t('ทุกสาย', 'All lines')}
                   </button>
                 </>
               )}
@@ -966,16 +1172,16 @@ export function CommuteMap({
           </div>
 
           {barExpanded && (
-            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-slate-100/90 px-3 py-2 sm:flex-wrap">
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-slate-100/90 px-2.5 py-1.5">
               {TRANSIT_LINES.map((line) => {
                 const active = highlightedSet.has(line.key);
                 return (
                   <button
                     key={line.key}
                     type="button"
-                    title={line.nameTH}
+                    title={lang === 'en' ? line.nameEN : line.nameTH}
                     onClick={() => onToggleHighlightLine(line.key)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition ${
                       active
                         ? 'shadow-sm ring-2 ring-slate-900/15'
                         : 'border border-slate-200/90 bg-white/90 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
@@ -990,12 +1196,12 @@ export function CommuteMap({
                     }
                   >
                     <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10"
+                      className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10"
                       style={{
                         backgroundColor: active ? '#ffffff' : line.color,
                       }}
                     />
-                    <span>{line.shortLabelTH}</span>
+                    <span>{lang === 'en' ? line.shortLabelEN : line.shortLabelTH}</span>
                   </button>
                 );
               })}
@@ -1035,7 +1241,7 @@ export function CommuteMap({
               className="absolute bottom-0 right-12 w-48 overflow-hidden rounded-2xl border border-slate-200/90 bg-white/97 p-1.5 shadow-xl shadow-slate-900/15 backdrop-blur-md"
             >
               <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                รูปแบบแผนที่
+                {t('รูปแบบแผนที่', 'Map Style')}
               </div>
               {MAP_STYLE_OPTIONS.map((opt) => {
                 const active = mapStyle === opt.key;
@@ -1054,10 +1260,12 @@ export function CommuteMap({
                     }`}
                   >
                     <span className="flex items-center justify-between text-xs font-bold">
-                      <span>{opt.label}</span>
+                      <span>{t(opt.labelTH, opt.labelEN)}</span>
                       {active && <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />}
                     </span>
-                    <span className="text-[10px] text-slate-400">{opt.desc}</span>
+                    <span className="text-[10px] text-slate-400">
+                      {t(opt.descTH, opt.descEN)}
+                    </span>
                   </button>
                 );
               })}
@@ -1119,43 +1327,73 @@ export function CommuteMap({
         </div>
       </div>
 
-      {/* Floating Transit Line Info Card (opens when clicking any rail line on map or line bar) */}
+      {/* Floating Transit Line Info Card (lazy-loaded on line click) */}
       {inspectedLine && (
-        <TransitLineInfoCard
-          lineKey={inspectedLine}
-          allStations={allStations}
-          reachableStations={reachableStations}
-          allListings={listings}
-          selectedStationId={selectedStationId}
-          filterOnly={filterByHighlightedLines && highlightedSet.has(inspectedLine)}
-          onToggleFilterOnly={onToggleFilterByHighlightedLines}
-          onZoomToLine={handleZoomToInspectedLine}
-          onSelectStation={onSelectStation}
-          onClose={() => {
-            setClickedLinePin(null);
-            onCloseInspectedLine();
-          }}
-        />
+        <Suspense fallback={null}>
+          <TransitLineInfoCard
+            lineKey={inspectedLine}
+            allStations={allStations}
+            reachableStations={reachableStations}
+            allListings={listings}
+            selectedStationId={selectedStationId}
+            filterOnly={filterByHighlightedLines && highlightedSet.has(inspectedLine)}
+            onToggleFilterOnly={onToggleFilterByHighlightedLines}
+            onZoomToLine={handleZoomToInspectedLine}
+            onSelectStation={onSelectStation}
+            onClose={() => {
+              setClickedLinePin(null);
+              onCloseInspectedLine();
+            }}
+          />
+        </Suspense>
       )}
 
+      {/* Floating Selected Building Preview Card on Map (Airbnb / Google Maps style) */}
+      {!inspectedLine && selectedListingId && (() => {
+        const picked = listings.find((item) => item.id === selectedListingId);
+        if (!picked) return null;
+        const isCompared = compareIds.includes(picked.id);
+        return (
+          <Suspense fallback={null}>
+            <SelectedListingMapCard
+              listing={picked}
+              isSaved={savedIds.has(picked.id)}
+              isCompared={isCompared}
+              canCompareMore={compareIds.length < 3 || isCompared}
+              onToggleSave={onToggleSave}
+              onToggleCompare={onToggleCompare}
+              onClose={onClearSelectedListing}
+            />
+          </Suspense>
+        );
+      })()}
+
       {/* Compact On-Map Travel Zone Legend & Quick Hint */}
-      {!inspectedLine && (
+      {!inspectedLine && !selectedListingId && (
         <div className="pointer-events-none absolute bottom-3 left-3 z-[400] hidden items-center gap-3 rounded-full border border-slate-200/80 bg-white/90 px-3.5 py-1.5 text-[11px] text-slate-600 shadow-md shadow-slate-900/5 backdrop-blur-md sm:flex">
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-            ≤20 น.
+            ≤20 {t('น.', 'm')}
           </span>
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-            21–35 น.
+            21–35 {t('น.', 'm')}
           </span>
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-orange-500" />
-            36–45 น.
+            36–45 {t('น.', 'm')}
           </span>
           <span className="h-3 w-px bg-slate-200" />
           <span className="text-slate-500">
-            คลิกเส้นรถไฟฟ้าดูข้อมูลสาย หรือลากหมุด <strong className="font-semibold text-indigo-700">“งาน”</strong>
+            {officeB
+              ? t(
+                  'คลิกเส้นรถไฟฟ้าดูข้อมูลสาย หรือลากหมุด “งาน A / งาน B”',
+                  'Click any rail line for details, or drag “Work A / Work B”'
+                )
+              : t(
+                  'คลิกเส้นรถไฟฟ้าดูข้อมูลสาย หรือลากหมุด “งาน”',
+                  'Click any rail line for details, or drag the “Work” pin'
+                )}
           </span>
         </div>
       )}

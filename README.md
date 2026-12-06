@@ -6,6 +6,8 @@
 ![PostgreSQL PostGIS](https://img.shields.io/badge/PostgreSQL_16-PostGIS_3.4-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Upstash_Redis-REST_%2F_Redis_7-DC382D?logo=redis&logoColor=white)
 ![React TypeScript](https://img.shields.io/badge/React_19-TypeScript_+_Tailwind-61DAFB?logo=react&logoColor=black)
+![PWA](https://img.shields.io/badge/PWA-Installable-5A0FC8?logo=pwa&logoColor=white)
+![Playwright E2E](https://img.shields.io/badge/Playwright-E2E_CI-2EAD33?logo=playwright&logoColor=white)
 
 **Live Demo:** https://bangkok-commute-map.vercel.app/ · **25s Demo Video:** [`docs/bangkok-commute-map-demo.mp4`](docs/bangkok-commute-map-demo.mp4) · **Case Study:** [`docs/PORTFOLIO_CASE_STUDY.md`](docs/PORTFOLIO_CASE_STUDY.md)
 
@@ -23,11 +25,12 @@
 
 ```mermaid
 flowchart LR
-    UI["React + TypeScript + Leaflet UI"] -->|REST API| API["Go / Gin API Server"]
+    UI["React 19 + TS + Leaflet PWA"] -->|REST API| API["Go / Gin API Server"]
     API -->|"Coordinate-quantized cache (X-Cache: HIT/MISS)"| REDIS["Upstash Redis / Redis 7"]
     API -->|"Spatial KNN (<->) & OSRM Access Join"| PG["PostgreSQL 16 + PostGIS"]
-    API -->|"Dijkstra shortest path & Thai fare rules"| GRAPH["In-Memory Transit Graph (Go)"]
+    API -->|"Single & Dual-Office Dijkstra + Thai Fare Rules"| GRAPH["In-Memory Transit Graph (Go)"]
     SYNC["Monthly Portal Sync (RentHub + PropertyHub)"] -->|"Embedded portal_prices.json"| API
+    OSM["OSM Overpass POI Pipeline (3,867 POIs)"] -->|"Embedded listing_amenities.json"| API
     ETL["Go Seed CLI (cmd/seed)"] -->|"Validate + Idempotent Upsert"| PG
     PG -->|"Load 192 stations & 404 directed edges on startup"| GRAPH
 ```
@@ -46,27 +49,36 @@ flowchart LR
 - **Transfer Penalty**: เปลี่ยนสายในระบบเดียวกัน (สยาม / เตาปูน / เมืองทองธานี / กรุงเทพอภิวัฒน์) `+3 นาที` ตั๋วใบเดียว • เปลี่ยนข้ามระบบ `+4–7 นาที` และคิดค่าโดยสารแยกค่ายตามจริง
 - **BTS Extension Rules**: ส่วนต่อขยาย `+15 บาท` (สูงสุด `62 บาท`) และนั่งเฉพาะส่วนต่อขยาย `15 บาท`
 - **Access / Feeder Mode**: เดิน `80 ม./นาที` ภายในระยะที่ตั้งไว้ และสลับเป็นวินมอเตอร์ไซค์ (`300 ม./นาที` + `15–25 บาท/เที่ยว`) อัตโนมัติเมื่อเกินระยะ
-- **Station Search & Color-Coded Line Highlights**: ค้นหาจุดหมายผ่านสถานีรถไฟฟ้าครบ 192 แห่งทันที (ชื่อไทย/อังกฤษ/รหัสสถานี/สีสาย) พร้อมแถบไฮไลท์เส้นทางรถไฟฟ้าแยกสีทางการ (**เขียวอ่อน / เขียวเข้ม / ทอง / แดงเข้ม / แดงอ่อน / น้ำเงิน / ม่วง / เหลือง / ชมพู / ARL**), ตัวกรอง **คอนโด / อพาร์ตเมนต์**, **งบค่าเช่าสูงสุด** และเรียงลำดับตาม **รวมค่าเช่า+เดินทางถูกสุด**
+- **Station Search, Color-Coded Line Highlights & Clickable Line Info**: ค้นหาจุดหมายผ่านสถานีรถไฟฟ้าครบ 192 แห่งทันที (ชื่อไทย/อังกฤษ/รหัสสถานี/สีสาย) พร้อมแถบไฮไลท์เส้นทางแยกสีทางการ (**เขียวอ่อน / เขียวเข้ม / ทอง / แดงเข้ม / แดงอ่อน / น้ำเงิน / ม่วง / เหลือง / ชมพู / ARL**), **คลิกที่เส้นทางรถไฟฟ้าบนแผนที่** เพื่อดูการ์ดข้อมูลสาย (อัตราค่าโดยสาร, เวลาให้บริการ, ค่าเช่ากลางตามสถานี และรายชื่อสถานีคลิกได้แบบ Google Maps), ปุ่ม **Current Location (GPS)** และตัวสลับแผนที่ฟรี 3 แบบ (**OpenStreetMap / Minimal Esri / Satellite**)
+- **Dual-Destination Mode (2-Person Couple / Roommate Midpoint)**: รองรับปักหมุดออฟฟิศ **2 จุดพร้อมกัน (`งาน A` & `งาน B`)** ผ่าน `lat_b` / `lng_b` — Backend รัน Dijkstra 2 ฝั่งพร้อมกัน (รองรับตึกเดียวเดินขึ้นคนละสถานี เช่น BTS + MRT) คัดเฉพาะที่พักที่ **ทั้งคู่** เดินทางทัน คำนวณค่าเดินทางรวม 2 คน เรียงแบบสมดุลสุด และวาดเส้นทางรถไฟฟ้าทั้ง 2 คนบนแผนที่พร้อมกัน
 
-### 3. Honest Real-Market Rental Pricing (Zero Guessed Rents)
+### 3. Real-World Data Enrichment & Decision Tools
+- **Neighborhood Walkability Score & OSM POI Badges (`listing_amenities.json`)**: ดึงจุดสำคัญจริง **3,867 แห่ง** จาก **OpenStreetMap Overpass** ทั่ว กทม. (ร้านสะดวกซื้อ 2,534 · ซูเปอร์มาร์เก็ต 475 · ห้าง 308 · สวนสาธารณะ 334 · รพ. 216) คำนวณคะแนนทำเล (`0–100`) และระยะเดินถึง 7-Eleven / ห้าง / ซูเปอร์ฯ / สวน / รพ. ครบทั้ง **3,001 ตึก** ฝังใน Go binary (`make sync-amenities`)
+- **Rent vs Commute Sweet-Spot Chart (`SweetSpotChartModal`)**: กราฟ Interactive Scatter Plot แยกสีตามสายรถไฟฟ้า พร้อมคำนวณเส้น **Pareto Frontier (จุดคุ้มค่าที่สุด)** และ Insight อัตโนมัติ (รองรับทั้งโหมด 1 คน และ 2 คน) คลิกจุดบนกราฟเพื่อซูมดูตึกและเส้นทางบนแผนที่ทันที
+- **Saved Shortlist + Notes + Shareable Links (`ShortlistModal`)**: กดหัวใจเก็บที่พักใน `localStorage` จดโน้ตส่วนตัวต่อตึก เปรียบเทียบสูงสุด 3 แห่งในคลิกเดียว และสร้างลิงก์แชร์ Shortlist + โน้ต (`cm_sl`) ส่งให้เพื่อนหรือแฟนเปิดดูและนำเข้าต่อได้
+- **30% Salary Budget Helper & 1-Tap Quick Scenarios**: กรอกเงินเดือน (หรือรายได้รวม 2 คน) เลือกสัดส่วน **25% / 30% / 35%** เพื่อคำนวณงบรวมค่าเช่า+ค่าเดินทางและกรองแผนที่อัตโนมัติ พร้อมปุ่มลัด 1 คลิก (`≤20 น.`, `งบรวม ≤12k`, `คอนโดเดิน ≤500 ม.`, `คู่รัก สีลม+พระราม 9`)
+- **Bilingual `TH | EN` Mode & User-Friendly Map Preview**: สลับภาษาไทย/อังกฤษทั้งแอป (ใช้ชื่อโครงการ/สถานี/สายรถไฟฟ้าภาษาอังกฤษจริงในฐานข้อมูล) การ์ดพรีวิวที่พักแบบลอยเมื่อคลิกหมุดบนแผนที่ (`SelectedListingMapCard`), Action Toasts, คีย์ลัด `Esc` และแถบหัวมือถือ
+
+### 4. Honest Real-Market Rental Pricing (Zero Guessed Rents)
 ระบบ **ไม่แสดงราคาเดาจากโซน OSM** แต่จัดลำดับความน่าเชื่อถือของราคาเช่าจริง 4 ชั้น (`backend/internal/commute/service.go` & `benchmarks.go`):
 1. **ยืนยันโดยผู้เช่าจริง (`verified`)**: เปิดให้ผู้ใช้ส่งราคาเช่าจริงพร้อม `source_url` ผ่าน `POST /api/listings/:id/price-reports` พร้อมระบบกันสแปม (salted SHA-256 IP-hash rate limit 10 ครั้ง/ชม. และไม่ซ้ำตึกเดิมใน 30 วัน), outlier flagging (`<0.25×` หรือ `>4.0×` ของค่ามัธยฐานเมื่อมี ≥3 รายงาน), คำนวณค่ามัธยฐานสด และล้าง Redis cache อัตโนมัติ
 2. **ราคาจริงรายตึกจากตลาดไทย (`portal_building`)**: ซิงค์ราคาเช่ารายเดือนจริง (min / median / max) จาก **RentHub** (อพาร์ตเมนต์/แมนชั่น) และ **PropertyHub** (คอนโด) ฝังใน `backend/data/portal_prices.json` ครอบคลุม **2,310/3,001 ตึก (77%)** (2,299 ลิงก์หน้าตึกตรง + 11 ตึกที่ชื่อตรงกันในสถานีเดียวกัน อัปเดตอัตโนมัติทุกวันที่ 1 ของเดือนผ่าน GitHub Actions)
 3. **ช่วงราคาจริงรายสถานีแบบแยกประเภท (`station_rent_benchmark`)**: ค่า P25 / Median / P75 ครอบคลุม **190/192 สถานี (99%)** โดยแยกประเภทชัดเจน (**คอนโด** ใช้เฉพาะข้อมูล PropertyHub 178 สถานี / **อพาร์ตเมนต์** ใช้เฉพาะข้อมูล RentHub 189 สถานี ไม่ปนหอพักกับคอนโด)
 4. **1-Click Real Price Links + Interactive Compare Calculator + Offline Pipelines**: ปุ่มเปิดหน้าประกาศเช่าจริง (2,323 ตึกมีลิงก์ตรงไปยัง PropertyHub / RentHub / เว็บโครงการ พร้อม DDproperty fallback) ช่องกรอกราคาเช่าเองในหน้า Compare เพื่อคำนวณ True Monthly Cost สดทันที และรองรับขยายฐานอาคาร (`make expand-buildings`) หรือนำเข้า HAR (`make update-prices`), Kaggle CSV (`make update-kaggle-prices`) และ Inside Airbnb CC0 (`make sync-airbnb`)
 
-### 4. True Monthly Cost Formula
+### 5. True Monthly Cost Formula
 $$\text{TrueMonthlyCost} = \text{MonthlyRent} + (\text{OneWayFare} + \text{OneWayFeeder}) \times 2 \times \text{Workdays}$$
 $$\text{MonthlyCommuteHours} = \frac{\text{OneWayMinutes} \times 2 \times \text{Workdays}}{60}$$
 
-ตั้งงบรวมต่อเดือนจากค่าเช่าที่ผู้เช่ายืนยันหรือราคากลางรายตึก บวกค่าเดินทางตามจำนวนวันเข้าออฟฟิศ ตัวกรองงบรวมใช้กับที่พักที่มีข้อมูลค่าเช่ารายตึก และค่ารวมจากราคากลางจะแสดงเป็นค่าประมาณ
+ตั้งงบรวมต่อเดือนจากค่าเช่าที่ผู้เช่ายืนยันหรือราคากลางรายตึก บวกค่าเดินทางตามจำนวนวันเข้าออฟฟิศ (หรือบวกค่าเดินทางรวม 2 คนในโหมด 2 จุดหมาย) ตัวกรองงบรวมใช้กับที่พักที่มีข้อมูลค่าเช่ารายตึก และค่ารวมจากราคากลางจะแสดงเป็นค่าประมาณ
 
-ผลค้นหาและหน้าเปรียบเทียบแสดงช่วงยอดรวมจากราคาอ้างอิงรายตึก ใช้ปุ่มแชร์ลิงก์เพื่อเปิดค้างไว้พร้อมจุดหมาย ตัวกรอง และรายการที่เลือกเทียบ การค้นหาครั้งล่าสุดบันทึกไว้ในเบราว์เซอร์สำหรับเปิดดูต่อ
+ผลค้นหาและหน้าเปรียบเทียบแสดงช่วงยอดรวมจากราคาอ้างอิงรายตึก ใช้ปุ่มแชร์ลิงก์เพื่อเปิดค้างไว้พร้อมจุดหมาย (ทั้ง 1 หรือ 2 จุดหมาย) ตัวกรอง รายการที่บันทึกไว้ และรายการที่เลือกเทียบ การค้นหาครั้งล่าสุดบันทึกไว้ในเบราว์เซอร์สำหรับเปิดดูต่อ
 
-### 5. Upstash Redis Caching + Observability
-- **Coordinate Quantization**: ปัดพิกัดหมุดออฟฟิศเป็นทศนิยม 3 ตำแหน่ง (~100 ม.) เพื่อให้จุดใกล้กันแชร์แคชได้ (TTL 15 นาที) พร้อมปักหมุด Vercel Services `sin1` (สิงคโปร์) คู่กับ Supabase PostGIS & Upstash Redis
+### 6. Upstash Redis Caching, Code-Splitting & PWA Performance
+- **Coordinate Quantization**: ปัดพิกัดหมุดออฟฟิศ (ทั้ง A และ B) เป็นทศนิยม 3 ตำแหน่ง (~100 ม.) เพื่อให้จุดใกล้กันแชร์แคชได้ (TTL 15 นาที) พร้อมปักหมุด Vercel Services `sin1` (สิงคโปร์) คู่กับ Supabase PostGIS & Upstash Redis
 - **Visible Proof**: แนบ HTTP headers `X-Cache: HIT|MISS` และ `X-Query-Time-Ms` แสดงผลสดใน UI
 - **Graceful Degradation**: หาก Redis ไม่พร้อมใช้งาน API ยังทำงานต่อผ่าน PostGIS ได้โดยไม่ล่ม
+- **Code-Splitting & Installable PWA**: แยก vendor chunk (`react-vendor`, `leaflet-vendor`, `icons-vendor`) และ lazy-load Modal ทั้ง 6 ตัว ลด bundle หลักจาก `597 kB` เหลือ `142.9 kB` (`39 kB` gzip) พร้อม `manifest.webmanifest`, ไอคอนแอป 180/192/512px และ Service Worker สำหรับติดตั้งลงจอมือถือเหมือนแอปจริง
 
 ---
 
@@ -77,7 +89,7 @@ $$\text{MonthlyCommuteHours} = \frac{\text{OneWayMinutes} \times 2 \times \text{
 | `GET` | `/api/health` | เช็กสถานะ API, PostGIS version และ Redis |
 | `GET` | `/api/presets` | รายชื่อออฟฟิศยอดฮิต 6 ย่าน (อโศก, สยาม, สีลม, พระราม 9, อารีย์, วัน แบงค็อก) |
 | `GET` | `/api/transit/network` | ข้อมูลโครงข่ายรถไฟฟ้าครบ 192 สถานี และเส้นเชื่อมแยกสาย สำหรับค้นหาสถานีและไฮไลท์สีเส้นทางบนแผนที่ |
-| `GET` | `/api/commute/search` | ค้นหาสถานีที่ถึงทันเวลาและที่พักเรียงตาม `time`, `commute_cost` หรือ `true_cost` พร้อมตัวกรองงบและประเภทที่พัก (`X-Cache` + `X-Query-Time-Ms`) |
+| `GET` | `/api/commute/search` | ค้นหาสถานีที่ถึงทันเวลาและที่พักเรียงตาม `time`, `commute_cost` หรือ `true_cost` พร้อมรองรับโหมด 2 จุดหมาย (`lat_b`, `lng_b`), ข้อมูลทำเล `amenities` และตัวกรองงบ/ประเภทที่พัก (`X-Cache` + `X-Query-Time-Ms`) |
 | `POST` | `/api/commute/compare` | เปรียบเทียบ 2–3 ที่พักข้างกัน พร้อมสรุปส่วนต่างค่าเดินทาง ค่าครองชีพรวม และชั่วโมงเดินทางต่อเดือน |
 | `GET` | `/api/listings/:id/price-reports` | ดูรายงานราคาเช่าจริงจากผู้ใช้และค่ามัธยฐานของที่พักนั้น |
 | `POST` | `/api/listings/:id/price-reports` | ส่งรายงานราคาเช่าจริงพร้อมลิงก์อ้างอิง (rate limit ต่อ IP-hash + outlier detection + ล้างแคชอัตโนมัติ) |
@@ -129,6 +141,9 @@ GitHub Actions ([.github/workflows/update-rent-benchmarks.yml](.github/workflows
 # ซิงค์ราคาจริงรายตึก + รายสถานีแยกคอนโด/อพาร์ตเมนต์ จาก RentHub & PropertyHub + รัน Go tests
 make sync-portal-prices
 
+# ซิงค์คะแนนทำเลและ POI รอบ 3,001 ตึกจาก OpenStreetMap Overpass (optional)
+make sync-amenities
+
 # ขยายฐานข้อมูลอาคารจริงใหม่รอบ 192 สถานี + คำนวณระยะเดิน OSRM + ซิงค์ราคา (optional)
 make expand-buildings
 
@@ -148,11 +163,17 @@ make import-kaggle         # หรือ make update-kaggle-prices
 # Run all Go unit + HTTP + PostGIS/Redis integration tests
 cd backend && REQUIRE_DB_TESTS=1 go test -v -race -count=1 ./...
 
-# Verify frontend TypeScript & Vite production build
+# Verify frontend TypeScript & code-split Vite production build
 cd frontend && npm run build
+
+# Run Playwright E2E browser tests against the production build
+cd frontend && npm run test:e2e
 ```
 
-GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs automatically on every push/PR with real `postgis/postgis:16-3.4` and `redis:7-alpine` service containers, verifies seed idempotency twice, executes `go test -race ./...`, and builds the frontend.
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs 3 automated jobs on every push/PR:
+1. **`backend-test`**: real `postgis/postgis:16-3.4` + `redis:7-alpine` service containers, dataset validation, 2× idempotent seed check, and `go test -race ./...`
+2. **`frontend-build`**: TypeScript strict check + Vite code-split production build
+3. **`e2e-test`**: Playwright Chromium E2E suite verifying keyless OSM map rendering (zero CARTO calls), PWA manifest, station search + clickable transit line info card, 30% salary budget helper, `TH | EN` toggle, 2-person dual-office mode, Saved Shortlist, Sweet-Spot Pareto chart, Compare modal, and map preview card.
 
 ---
 

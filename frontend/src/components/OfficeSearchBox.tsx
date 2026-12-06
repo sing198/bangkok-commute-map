@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, MapPin, Search, TrainFront, X } from 'lucide-react';
 import { searchBangkokPlaces, type PlaceResult } from '../api/places';
 import type { Station } from '../types/commute';
+import { getStationDisplayName, useI18n } from '../utils/i18n';
 import {
   TRANSIT_LINES,
   getLineMeta,
@@ -31,6 +32,7 @@ export function OfficeSearchBox({
   onSelectPlace,
   onSelectStation,
 }: OfficeSearchBoxProps) {
+  const { lang, t } = useI18n();
   const [tab, setTab] = useState<SearchTab>('all');
   const [lineFilter, setLineFilter] = useState<TransitLineKey | null>(null);
   const [query, setQuery] = useState('');
@@ -117,7 +119,7 @@ export function OfficeSearchBox({
 
   const handlePickStation = (st: Station) => {
     const code = getStationShortCode(st.id);
-    setQuery(`${st.name_th} (${code})`);
+    setQuery(`${getStationDisplayName(st, lang)} (${code})`);
     setOpen(false);
     setActiveIndex(-1);
     onSelectStation(st);
@@ -178,7 +180,7 @@ export function OfficeSearchBox({
           }`}
         >
           <Search className="h-3 w-3" />
-          สถานี / ตึกออฟฟิศ
+          {t('สถานี / ตึกออฟฟิศ', 'Station / Office')}
         </button>
         <button
           type="button"
@@ -193,7 +195,7 @@ export function OfficeSearchBox({
           }`}
         >
           <TrainFront className="h-3 w-3" />
-          เลือกสถานีรถไฟฟ้า ({stations.length || 192})
+          {t(`เลือกสถานีรถไฟฟ้า (${stations.length || 192})`, `Rail Stations (${stations.length || 192})`)}
         </button>
       </div>
 
@@ -219,10 +221,16 @@ export function OfficeSearchBox({
           onKeyDown={handleKeyDown}
           placeholder={
             tab === 'station'
-              ? 'พิมพ์ชื่อสถานี / รหัส / สีสาย (เช่น อโศก, E4, สีทอง, แดง)'
-              : 'ค้นหาสถานีรถไฟฟ้า หรือ ตึกออฟฟิศ (เช่น อโศก, สีทอง, G Tower)'
+              ? t(
+                  'พิมพ์ชื่อสถานี / รหัส / สีสาย (เช่น อโศก, E4, สีทอง, แดง)',
+                  'Station name, code, or line (e.g. Asok, E4, Gold, Red)'
+                )
+              : t(
+                  'ค้นหาสถานีรถไฟฟ้า หรือ ตึกออฟฟิศ (เช่น อโศก, สีทอง, G Tower)',
+                  'Search station or office building (e.g. Asok, Siam, G Tower)'
+                )
           }
-          aria-label="ค้นหาสถานีรถไฟฟ้าหรือสถานที่ตั้งออฟฟิศในกรุงเทพฯ"
+          aria-label={t('ค้นหาสถานีรถไฟฟ้าหรือสถานที่ตั้งออฟฟิศในกรุงเทพฯ', 'Search Bangkok transit station or office')}
           className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 transition focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
         />
         {loadingPlaces ? (

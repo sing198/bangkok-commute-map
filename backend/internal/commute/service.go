@@ -29,6 +29,9 @@ const (
 type SearchParams struct {
 	Lat              float64
 	Lng              float64
+	HasOfficeB       bool
+	LatB             float64
+	LngB             float64
 	MaxMinutes       int
 	MaxBudget        int      // Legacy cap on verified monthly rent
 	MaxCommuteBudget int      // Optional cap on real monthly commute cost (rail + feeder)
@@ -49,11 +52,23 @@ type ReachableStation struct {
 	Station             transit.Station      `json:"station"`
 	ZoneColor           string               `json:"zone_color"` // "green" (<=20), "yellow" (21-35), "orange" (36-45), "red" (>45)
 	CommuteMins         int                  `json:"commute_minutes"`
+	CommuteBMins        int                  `json:"commute_b_minutes,omitempty"`
 	OneWayFareTHB       int                  `json:"one_way_fare_thb"`
 	Transfers           int                  `json:"transfers"`
 	Route               transit.RouteResult  `json:"route"`
 	OfficeAccess        transit.AccessLeg    `json:"office_access"`
 	StationPortalPrices *StationPortalPrices `json:"station_portal_prices,omitempty"`
+}
+
+// CommuterLeg captures the second commuter's complete door-to-door transit route and cost in dual-office mode.
+type CommuterLeg struct {
+	OriginStation transit.Station            `json:"origin_station"`
+	DestStation   transit.Station            `json:"dest_station"`
+	HomeAccess    transit.AccessLeg          `json:"home_access"`
+	OfficeAccess  transit.AccessLeg          `json:"office_access"`
+	Route         transit.RouteResult        `json:"route"`
+	Cost          transit.CommuteCostSummary `json:"cost"`
+	ZoneColor     string                     `json:"zone_color"`
 }
 
 // ListingResult is a real Bangkok building enriched with factual OSRM street walking distance,
@@ -92,19 +107,28 @@ type ListingResult struct {
 	DestStation           transit.Station            `json:"dest_station"`
 	HomeAccess            transit.AccessLeg          `json:"home_access"`
 	OfficeAccess          transit.AccessLeg          `json:"office_access"`
-	Route                 transit.RouteResult        `json:"route"`
-	Cost                  transit.CommuteCostSummary `json:"cost"`
-	ZoneColor             string                     `json:"zone_color"`
+	Route                     transit.RouteResult        `json:"route"`
+	Cost                      transit.CommuteCostSummary `json:"cost"`
+	ZoneColor                 string                     `json:"zone_color"`
+	Amenities                 *BuildingAmenities         `json:"amenities,omitempty"`
+	CommuteB                  *CommuterLeg               `json:"commute_b,omitempty"`
+	CombinedMonthlyCommuteTHB int                        `json:"combined_monthly_commute_thb,omitempty"`
+	CombinedMonthlyTotalTHB   int                        `json:"combined_monthly_total_thb,omitempty"`
+	AvgOneWayMinutes          int                        `json:"avg_one_way_minutes,omitempty"`
+	MaxOneWayMinutes          int                        `json:"max_one_way_minutes,omitempty"`
+	CommuteTimeDiffMinutes    int                        `json:"commute_time_diff_minutes,omitempty"`
 }
 
 // SearchResponse is returned by GET /api/commute/search.
 type SearchResponse struct {
 	Office                OfficePoint        `json:"office"`
+	OfficeB               *OfficePoint       `json:"office_b,omitempty"`
 	Params                SearchMeta         `json:"params"`
 	DetourFactor          float64            `json:"detour_factor"`
 	TotalListingsCount    int                `json:"total_listings_count"`
 	ReturnedListingsCount int                `json:"returned_listings_count"`
 	NearestStations       []NearestStation   `json:"nearest_office_stations"`
+	NearestStationsB      []NearestStation   `json:"nearest_office_b_stations,omitempty"`
 	ReachableStations     []ReachableStation `json:"reachable_stations"`
 	Listings              []ListingResult    `json:"listings"`
 }
@@ -180,6 +204,7 @@ type Service struct {
 	graph        *transit.Graph
 	cache        *cache.Client
 	portalPrices PortalPriceStore
+	amenities    map[string]BuildingAmenities
 }
 
 // NewService creates a Commute Service.
@@ -189,6 +214,7 @@ func NewService(repo *Repository, graph *transit.Graph, cacheClient *cache.Clien
 		graph:        graph,
 		cache:        cacheClient,
 		portalPrices: LoadPortalPrices(),
+		amenities:    LoadBuildingAmenities(),
 	}
 }
 
@@ -271,8 +297,14 @@ func normalizeOriginLine(line string) string {
 func QuantizedCacheKey(p SearchParams) string {
 	qLat := math.Round(p.Lat*1000) / 1000
 	qLng := math.Round(p.Lng*1000) / 1000
-	return fmt.Sprintf("commute:search:v13:%.3f:%.3f:%d:%d:%d:%d:%d:%s:%s:%t:%d:%d:%s:%d:%s",
-		qLat, qLng, p.MaxMinutes, p.MaxBudget, p.MaxCommuteBudget, p.MaxRent, p.MaxTotalBudget,
+	officeBPart := "single"
+	if p.HasOfficeB {
+		qLatB := math.Round(p.LatB*1000) / 1000
+		qLngB := math.Round(p.LngB*1000) / 1000
+		officeBPart = fmt.Sprintf("%.3f:%.3f", qLatB, qLngB)
+	}
+	return fmt.Sprintf("commute:search:v15:%.3f:%.3f:%s:%d:%d:%d:%d:%d:%s:%s:%t:%d:%d:%s:%d:%s",
+		qLat, qLng, officeBPart, p.MaxMinutes, p.MaxBudget, p.MaxCommuteBudget, p.MaxRent, p.MaxTotalBudget,
 		p.PropertyType, strings.Join(p.OriginLines, ","), p.VerifiedOnly, p.Workdays, p.WalkMaxM, p.Sort, p.Limit,
 		base64.RawURLEncoding.EncodeToString([]byte(p.Query)))
 }
@@ -423,6 +455,40 @@ func buildListingResult(
 	}
 }
 
+func mergeDualListingResult(a, b ListingResult) ListingResult {
+	legB := &CommuterLeg{
+		OriginStation: b.OriginStation,
+		DestStation:   b.DestStation,
+		HomeAccess:    b.HomeAccess,
+		OfficeAccess:  b.OfficeAccess,
+		Route:         b.Route,
+		Cost:          b.Cost,
+		ZoneColor:     b.ZoneColor,
+	}
+	combinedCommute := a.Cost.MonthlyCommuteTHB + b.Cost.MonthlyCommuteTHB
+	rent := max(a.MonthlyRentTHB, a.EstimatedRentTHB)
+	combinedTotal := 0
+	if rent > 0 {
+		combinedTotal = rent + combinedCommute
+	}
+	maxMins := max(a.Cost.OneWayMinutes, b.Cost.OneWayMinutes)
+	avgMins := int(math.Round(float64(a.Cost.OneWayMinutes+b.Cost.OneWayMinutes) / 2.0))
+	diffMins := a.Cost.OneWayMinutes - b.Cost.OneWayMinutes
+	if diffMins < 0 {
+		diffMins = -diffMins
+	}
+
+	a.CommuteB = legB
+	a.CombinedMonthlyCommuteTHB = combinedCommute
+	a.CombinedMonthlyTotalTHB = combinedTotal
+	a.MonthlyTotalTHB = combinedTotal
+	a.AvgOneWayMinutes = avgMins
+	a.MaxOneWayMinutes = maxMins
+	a.CommuteTimeDiffMinutes = diffMins
+	a.ZoneColor = zoneColorForMinutes(maxMins)
+	return a
+}
+
 // Search finds reachable stations and matching real Bangkok buildings ranked by factual commute metrics.
 func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse, bool, error) {
 	p := NormalizeParams(raw)
@@ -445,18 +511,66 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 
 	bestStationOption := s.computeBestStationOptions(nearest, p.MaxMinutes, p.WalkMaxM)
 
-	reachableStations := make([]ReachableStation, 0, len(bestStationOption))
-	reachableIDs := make([]string, 0, len(bestStationOption))
-	for id, opt := range bestStationOption {
-		reachableStations = append(reachableStations, opt)
-		reachableIDs = append(reachableIDs, id)
-	}
-	sort.Slice(reachableStations, func(i, j int) bool {
-		if reachableStations[i].CommuteMins != reachableStations[j].CommuteMins {
-			return reachableStations[i].CommuteMins < reachableStations[j].CommuteMins
+	var (
+		officeBPtr         *OfficePoint
+		nearestB           []NearestStation
+		bestStationOptionB map[string]ReachableStation
+	)
+	if p.HasOfficeB {
+		ptB := OfficePoint{Lat: p.LatB, Lng: p.LngB}
+		officeBPtr = &ptB
+		nearestB, err = s.repo.FindNearestStations(ctx, p.LatB, p.LngB, 4)
+		if err != nil {
+			return SearchResponse{}, false, err
 		}
-		return reachableStations[i].Station.ID < reachableStations[j].Station.ID
-	})
+		bestStationOptionB = s.computeBestStationOptions(nearestB, p.MaxMinutes, p.WalkMaxM)
+	}
+
+	reachableStations := make([]ReachableStation, 0, len(bestStationOption))
+	queryStationIDSet := make(map[string]struct{}, len(bestStationOption)+len(bestStationOptionB))
+	if p.HasOfficeB {
+		for id, optA := range bestStationOption {
+			queryStationIDSet[id] = struct{}{}
+			if optB, okB := bestStationOptionB[id]; okB {
+				shared := optA
+				shared.CommuteBMins = optB.CommuteMins
+				shared.ZoneColor = zoneColorForMinutes(max(optA.CommuteMins, optB.CommuteMins))
+				reachableStations = append(reachableStations, shared)
+			}
+		}
+		for id := range bestStationOptionB {
+			queryStationIDSet[id] = struct{}{}
+		}
+		sort.Slice(reachableStations, func(i, j int) bool {
+			maxI := max(reachableStations[i].CommuteMins, reachableStations[i].CommuteBMins)
+			maxJ := max(reachableStations[j].CommuteMins, reachableStations[j].CommuteBMins)
+			if maxI != maxJ {
+				return maxI < maxJ
+			}
+			avgI := reachableStations[i].CommuteMins + reachableStations[i].CommuteBMins
+			avgJ := reachableStations[j].CommuteMins + reachableStations[j].CommuteBMins
+			if avgI != avgJ {
+				return avgI < avgJ
+			}
+			return reachableStations[i].Station.ID < reachableStations[j].Station.ID
+		})
+	} else {
+		for id, opt := range bestStationOption {
+			reachableStations = append(reachableStations, opt)
+			queryStationIDSet[id] = struct{}{}
+		}
+		sort.Slice(reachableStations, func(i, j int) bool {
+			if reachableStations[i].CommuteMins != reachableStations[j].CommuteMins {
+				return reachableStations[i].CommuteMins < reachableStations[j].CommuteMins
+			}
+			return reachableStations[i].Station.ID < reachableStations[j].Station.ID
+		})
+	}
+
+	queryStationIDs := make([]string, 0, len(queryStationIDSet))
+	for id := range queryStationIDSet {
+		queryStationIDs = append(queryStationIDs, id)
+	}
 
 	searchWalkM := p.WalkMaxM + 900
 	if searchWalkM < 1800 {
@@ -465,36 +579,85 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 	if searchWalkM > maxAccessQueryDistM {
 		searchWalkM = maxAccessQueryDistM
 	}
-	rawListings, err := s.repo.FindListingsNearStations(ctx, reachableIDs, searchWalkM, p.MaxBudget)
+	rawListings, err := s.repo.FindListingsNearStations(ctx, queryStationIDs, searchWalkM, p.MaxBudget)
 	if err != nil {
 		return SearchResponse{}, false, err
 	}
 
 	officePt := OfficePoint{Lat: p.Lat, Lng: p.Lng}
-	bestByListing := make(map[string]ListingResult, len(rawListings))
-	for _, rec := range rawListings {
-		stOpt, ok := bestStationOption[rec.StationID]
-		if !ok {
-			continue
-		}
-		destSt, _ := s.graph.Station(stOpt.Route.DestID)
-		var bpPtr *BuildingPortalPrice
-		if bp, okBP := s.portalPrices.Buildings[rec.ID]; okBP {
-			bpCopy := bp
-			bpPtr = &bpCopy
-		}
-		candidate := buildListingResult(rec, stOpt, destSt, officePt, p.Workdays, p.WalkMaxM, bpPtr)
-		if !matchesSearchFilters(candidate, p) {
-			continue
-		}
-		if existing, exists := bestByListing[rec.ID]; !exists || isBetterCommuteOption(candidate, existing) {
-			bestByListing[rec.ID] = candidate
-		}
-	}
+	listings := make([]ListingResult, 0, len(rawListings))
 
-	listings := make([]ListingResult, 0, len(bestByListing))
-	for _, item := range bestByListing {
-		listings = append(listings, item)
+	if p.HasOfficeB {
+		bestAByListing := make(map[string]ListingResult, len(rawListings))
+		bestBByListing := make(map[string]ListingResult, len(rawListings))
+		for _, rec := range rawListings {
+			var bpPtr *BuildingPortalPrice
+			if bp, okBP := s.portalPrices.Buildings[rec.ID]; okBP {
+				bpCopy := bp
+				bpPtr = &bpCopy
+			}
+			if stOptA, okA := bestStationOption[rec.StationID]; okA {
+				destStA, _ := s.graph.Station(stOptA.Route.DestID)
+				candA := buildListingResult(rec, stOptA, destStA, officePt, p.Workdays, p.WalkMaxM, bpPtr)
+				if candA.Cost.OneWayMinutes <= p.MaxMinutes {
+					if existing, exists := bestAByListing[rec.ID]; !exists || isBetterCommuteOption(candA, existing) {
+						bestAByListing[rec.ID] = candA
+					}
+				}
+			}
+			if stOptB, okB := bestStationOptionB[rec.StationID]; okB {
+				destStB, _ := s.graph.Station(stOptB.Route.DestID)
+				candB := buildListingResult(rec, stOptB, destStB, *officeBPtr, p.Workdays, p.WalkMaxM, bpPtr)
+				if candB.Cost.OneWayMinutes <= p.MaxMinutes {
+					if existing, exists := bestBByListing[rec.ID]; !exists || isBetterCommuteOption(candB, existing) {
+						bestBByListing[rec.ID] = candB
+					}
+				}
+			}
+		}
+		for id, candA := range bestAByListing {
+			candB, okB := bestBByListing[id]
+			if !okB {
+				continue
+			}
+			merged := mergeDualListingResult(candA, candB)
+			if am, okAM := s.amenities[id]; okAM {
+				amCopy := am
+				merged.Amenities = &amCopy
+			}
+			if !matchesSearchFilters(merged, p) {
+				continue
+			}
+			listings = append(listings, merged)
+		}
+	} else {
+		bestByListing := make(map[string]ListingResult, len(rawListings))
+		for _, rec := range rawListings {
+			stOpt, ok := bestStationOption[rec.StationID]
+			if !ok {
+				continue
+			}
+			destSt, _ := s.graph.Station(stOpt.Route.DestID)
+			var bpPtr *BuildingPortalPrice
+			if bp, okBP := s.portalPrices.Buildings[rec.ID]; okBP {
+				bpCopy := bp
+				bpPtr = &bpCopy
+			}
+			candidate := buildListingResult(rec, stOpt, destSt, officePt, p.Workdays, p.WalkMaxM, bpPtr)
+			if am, okAM := s.amenities[rec.ID]; okAM {
+				amCopy := am
+				candidate.Amenities = &amCopy
+			}
+			if !matchesSearchFilters(candidate, p) {
+				continue
+			}
+			if existing, exists := bestByListing[rec.ID]; !exists || isBetterCommuteOption(candidate, existing) {
+				bestByListing[rec.ID] = candidate
+			}
+		}
+		for _, item := range bestByListing {
+			listings = append(listings, item)
+		}
 	}
 	sortListings(listings, p.Sort)
 
@@ -504,7 +667,8 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 	}
 
 	resp := SearchResponse{
-		Office: officePt,
+		Office:  officePt,
+		OfficeB: officeBPtr,
 		Params: SearchMeta{
 			MaxMinutes:       p.MaxMinutes,
 			MaxBudget:        p.MaxBudget,
@@ -524,6 +688,7 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 		TotalListingsCount:    totalCount,
 		ReturnedListingsCount: len(listings),
 		NearestStations:       nearest,
+		NearestStationsB:      nearestB,
 		ReachableStations:     reachableStations,
 		Listings:              listings,
 	}
@@ -536,14 +701,26 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 }
 
 func matchesSearchFilters(candidate ListingResult, p SearchParams) bool {
-	if candidate.Cost.OneWayMinutes > p.MaxMinutes ||
-		p.MaxCommuteBudget > 0 && candidate.Cost.MonthlyCommuteTHB > p.MaxCommuteBudget ||
+	effectiveMins := candidate.Cost.OneWayMinutes
+	effectiveCommuteCost := candidate.Cost.MonthlyCommuteTHB
+	if candidate.CommuteB != nil {
+		effectiveMins = max(candidate.Cost.OneWayMinutes, candidate.CommuteB.Cost.OneWayMinutes)
+		effectiveCommuteCost = candidate.CombinedMonthlyCommuteTHB
+	}
+	if effectiveMins > p.MaxMinutes ||
+		p.MaxCommuteBudget > 0 && effectiveCommuteCost > p.MaxCommuteBudget ||
 		p.VerifiedOnly && candidate.PriceStatus != "verified" ||
 		p.PropertyType != "" && candidate.PropertyType != p.PropertyType {
 		return false
 	}
-	if len(p.OriginLines) > 0 && !slices.Contains(p.OriginLines, normalizeOriginLine(candidate.OriginStation.LineCode)) {
-		return false
+	if len(p.OriginLines) > 0 {
+		matchedLine := slices.Contains(p.OriginLines, normalizeOriginLine(candidate.OriginStation.LineCode))
+		if !matchedLine && candidate.CommuteB != nil {
+			matchedLine = slices.Contains(p.OriginLines, normalizeOriginLine(candidate.CommuteB.OriginStation.LineCode))
+		}
+		if !matchedLine {
+			return false
+		}
 	}
 	if p.MaxTotalBudget > 0 && (candidate.MonthlyTotalTHB <= 0 || candidate.MonthlyTotalTHB > p.MaxTotalBudget) {
 		return false
@@ -560,12 +737,21 @@ func matchesSearchFilters(candidate ListingResult, p SearchParams) bool {
 			return false
 		}
 	}
-	return p.Query == "" ||
-		strings.Contains(normalizeSearchText(candidate.TitleTH), p.Query) ||
+	if p.Query == "" {
+		return true
+	}
+	if strings.Contains(normalizeSearchText(candidate.TitleTH), p.Query) ||
 		strings.Contains(normalizeSearchText(candidate.TitleEN), p.Query) ||
 		strings.Contains(normalizeSearchText(candidate.District), p.Query) ||
 		strings.Contains(normalizeSearchText(candidate.OriginStation.NameTH), p.Query) ||
-		strings.Contains(normalizeSearchText(candidate.OriginStation.NameEN), p.Query)
+		strings.Contains(normalizeSearchText(candidate.OriginStation.NameEN), p.Query) {
+		return true
+	}
+	if candidate.CommuteB != nil {
+		return strings.Contains(normalizeSearchText(candidate.CommuteB.OriginStation.NameTH), p.Query) ||
+			strings.Contains(normalizeSearchText(candidate.CommuteB.OriginStation.NameEN), p.Query)
+	}
+	return false
 }
 
 // Compare evaluates 2-3 specific listings side-by-side against a target office location.
@@ -644,6 +830,10 @@ func (s *Service) Compare(ctx context.Context, req CompareRequest) (CompareRespo
 			bpPtr = &bpCopy
 		}
 		candidate := buildListingResult(rec, stOpt, destSt, req.Office, workdays, walkMaxM, bpPtr)
+		if am, okAM := s.amenities[rec.ID]; okAM {
+			amCopy := am
+			candidate.Amenities = &amCopy
+		}
 		if existing, exists := bestByListing[rec.ID]; !exists || isBetterCommuteOption(candidate, existing) {
 			bestByListing[rec.ID] = candidate
 		}
@@ -806,16 +996,43 @@ func isBetterCommuteOption(a, b ListingResult) bool {
 	return a.ID < b.ID
 }
 
+func effectiveMinutes(l ListingResult) int {
+	if l.CommuteB != nil {
+		return max(l.Cost.OneWayMinutes, l.CommuteB.Cost.OneWayMinutes)
+	}
+	return l.Cost.OneWayMinutes
+}
+
+func effectiveAvgMinutes(l ListingResult) int {
+	if l.CommuteB != nil {
+		return l.AvgOneWayMinutes
+	}
+	return l.Cost.OneWayMinutes
+}
+
+func effectiveCommuteCost(l ListingResult) int {
+	if l.CommuteB != nil {
+		return l.CombinedMonthlyCommuteTHB
+	}
+	return l.Cost.MonthlyCommuteTHB
+}
+
 func sortListings(listings []ListingResult, sortBy string) {
 	sort.Slice(listings, func(i, j int) bool {
 		a, b := listings[i], listings[j]
+		aMins, bMins := effectiveMinutes(a), effectiveMinutes(b)
+		aAvg, bAvg := effectiveAvgMinutes(a), effectiveAvgMinutes(b)
+		aCommute, bCommute := effectiveCommuteCost(a), effectiveCommuteCost(b)
 		switch sortBy {
 		case "commute_cost":
-			if a.Cost.MonthlyCommuteTHB != b.Cost.MonthlyCommuteTHB {
-				return a.Cost.MonthlyCommuteTHB < b.Cost.MonthlyCommuteTHB
+			if aCommute != bCommute {
+				return aCommute < bCommute
 			}
-			if a.Cost.OneWayMinutes != b.Cost.OneWayMinutes {
-				return a.Cost.OneWayMinutes < b.Cost.OneWayMinutes
+			if aMins != bMins {
+				return aMins < bMins
+			}
+			if aAvg != bAvg {
+				return aAvg < bAvg
 			}
 			return a.ID < b.ID
 		case "true_cost":
@@ -823,11 +1040,14 @@ func sortListings(listings []ListingResult, sortBy string) {
 				return a.MonthlyTotalTHB > 0 && (b.MonthlyTotalTHB == 0 || a.MonthlyTotalTHB < b.MonthlyTotalTHB)
 			}
 		}
-		if a.Cost.OneWayMinutes != b.Cost.OneWayMinutes {
-			return a.Cost.OneWayMinutes < b.Cost.OneWayMinutes
+		if aMins != bMins {
+			return aMins < bMins
 		}
-		if a.Cost.MonthlyCommuteTHB != b.Cost.MonthlyCommuteTHB {
-			return a.Cost.MonthlyCommuteTHB < b.Cost.MonthlyCommuteTHB
+		if aAvg != bAvg {
+			return aAvg < bAvg
+		}
+		if aCommute != bCommute {
+			return aCommute < bCommute
 		}
 		return a.ID < b.ID
 	})

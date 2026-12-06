@@ -265,6 +265,23 @@ func (s *Server) handleCommuteSearch(c *gin.Context) {
 		return
 	}
 
+	rawLatB := strings.TrimSpace(c.Query("lat_b"))
+	rawLngB := strings.TrimSpace(c.Query("lng_b"))
+	hasOfficeB := rawLatB != "" || rawLngB != ""
+	var latB, lngB float64
+	if hasOfficeB {
+		latB, err = strconv.ParseFloat(rawLatB, 64)
+		if err != nil || latB < 13.45 || latB > 14.12 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "valid Greater Bangkok lat_b query parameter is required when using dual-office mode (13.45–14.12)"})
+			return
+		}
+		lngB, err = strconv.ParseFloat(rawLngB, 64)
+		if err != nil || lngB < 100.25 || lngB > 100.98 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "valid Greater Bangkok lng_b query parameter is required when using dual-office mode (100.25–100.98)"})
+			return
+		}
+	}
+
 	maxMinutes, _ := strconv.Atoi(c.DefaultQuery("max_minutes", "45"))
 	maxBudget, _ := strconv.Atoi(c.DefaultQuery("max_budget", "0"))
 	maxCommuteBudget, _ := strconv.Atoi(c.DefaultQuery("max_commute_budget", "0"))
@@ -279,6 +296,9 @@ func (s *Server) handleCommuteSearch(c *gin.Context) {
 	resp, cacheHit, err := s.commuteSvc.Search(c.Request.Context(), commute.SearchParams{
 		Lat:              lat,
 		Lng:              lng,
+		HasOfficeB:       hasOfficeB,
+		LatB:             latB,
+		LngB:             lngB,
 		MaxMinutes:       maxMinutes,
 		MaxBudget:        maxBudget,
 		MaxCommuteBudget: maxCommuteBudget,
