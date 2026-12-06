@@ -238,7 +238,7 @@
     },
     "LST_0056": {
       "min_rent_thb": 12000,
-      "median_rent_thb": 14500,
+      "median_rent_thb": 15000,
       "max_rent_thb": 18000,
       "sample_count": 80,
       "source": "PropertyHub",
@@ -668,8 +668,8 @@
     },
     "LST_0131": {
       "min_rent_thb": 25000,
-      "median_rent_thb": 25000,
-      "max_rent_thb": 30000,
+      "median_rent_thb": 29000,
+      "max_rent_thb": 40000,
       "sample_count": 80,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-noble-be-19",
@@ -787,7 +787,7 @@
       "updated_at": "2026-12-02"
     },
     "LST_0157": {
-      "min_rent_thb": 59000,
+      "min_rent_thb": 55000,
       "median_rent_thb": 65000,
       "max_rent_thb": 70000,
       "sample_count": 80,
@@ -980,7 +980,7 @@
       "min_rent_thb": 21000,
       "median_rent_thb": 26500,
       "max_rent_thb": 35000,
-      "sample_count": 63,
+      "sample_count": 64,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-the-seed-musee",
       "match_type": "direct_url",
@@ -1408,8 +1408,8 @@
     },
     "LST_0295": {
       "min_rent_thb": 78000,
-      "median_rent_thb": 81500,
-      "max_rent_thb": 95000,
+      "median_rent_thb": 80000,
+      "max_rent_thb": 90000,
       "sample_count": 80,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-fullerton",
@@ -1498,8 +1498,8 @@
     },
     "LST_0313": {
       "min_rent_thb": 23000,
-      "median_rent_thb": 26500,
-      "max_rent_thb": 41000,
+      "median_rent_thb": 26000,
+      "max_rent_thb": 35000,
       "sample_count": 80,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-le-luk",
@@ -1958,8 +1958,8 @@
     },
     "LST_0391": {
       "min_rent_thb": 14500,
-      "median_rent_thb": 15000,
-      "max_rent_thb": 21500,
+      "median_rent_thb": 16000,
+      "max_rent_thb": 22000,
       "sample_count": 80,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-the-base-sukhumvit-50",
@@ -2017,7 +2017,7 @@
       "updated_at": "2026-12-02"
     },
     "LST_0402": {
-      "min_rent_thb": 16500,
+      "min_rent_thb": 16000,
       "median_rent_thb": 22000,
       "max_rent_thb": 27000,
       "sample_count": 36,
@@ -2069,7 +2069,7 @@
     "LST_0409": {
       "min_rent_thb": 30000,
       "median_rent_thb": 35000,
-      "max_rent_thb": 39000,
+      "max_rent_thb": 58000,
       "sample_count": 80,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-the-address-siam-ratchathewi",
@@ -2128,7 +2128,7 @@
     },
     "LST_0417": {
       "min_rent_thb": 17000,
-      "median_rent_thb": 18500,
+      "median_rent_thb": 18000,
       "max_rent_thb": 20000,
       "sample_count": 80,
       "source": "PropertyHub",
@@ -2470,16 +2470,6 @@
       "min_rent_thb": 18500,
       "median_rent_thb": 20000,
       "max_rent_thb": 20000,
-      "sample_count": 80,
-      "source": "PropertyHub",
-      "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-onyx-phaholyothin",
-      "match_type": "direct_url",
-      "updated_at": "2026-12-01"
-    },
-    "LST_0505": {
-      "min_rent_thb": 18000,
-      "median_rent_thb": 20000,
-      "max_rent_thb": 21000,
       "sample_count": 80,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-m-jatujak",
@@ -3387,7 +3377,7 @@
       "updated_at": "2026-12-02"
     },
     "LST_0662": {
-      "min_rent_thb": 15500,
+      "min_rent_thb": 16000,
       "median_rent_thb": 16500,
       "max_rent_thb": 25000,
       "sample_count": 80,
@@ -4007,10 +3997,10 @@
       "updated_at": "2026-12-02"
     },
     "LST_0808": {
-      "min_rent_thb": 30000,
+      "min_rent_thb": 30500,
       "median_rent_thb": 32000,
       "max_rent_thb": 32000,
-      "sample_count": 13,
+      "sample_count": 14,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-prasanmit-condominium",
       "match_type": "direct_url",
@@ -4058,9 +4048,9 @@
     },
     "LST_0816": {
       "min_rent_thb": 65000,
-      "median_rent_thb": 84000,
+      "median_rent_thb": 83000,
       "max_rent_thb": 85000,
-      "sample_count": 8,
+      "sample_count": 9,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-sukhumvit-house",
       "match_type": "direct_url",
@@ -4099,8 +4089,8 @@
     "LST_0827": {
       "min_rent_thb": 15000,
       "median_rent_thb": 15000,
-      "max_rent_thb": 15500,
-      "sample_count": 15,
+      "max_rent_thb": 15000,
+      "sample_count": 16,
       "source": "PropertyHub",
       "source_url": "https://propertyhub.in.th/เช่าคอนโด/โครงการ-the-prime-suites",
       "match_type": "direct_url",
@@ -4197,7 +4187,7 @@
       "updated_at": "2026-12-02"
     },
     "LST_0847": {
-      "min_rent_thb": 41500,
+      "min_rent_thb": 42000,
       "median_rent_thb": 55000,
       "max_rent_thb": 80000,
       "sample_count": 80,
@@ -4817,7 +4807,7 @@
       "updated_at": "2026-12-02"
     },
     "LST_1051": {
-      "min_rent_thb": 9000,
+      "min_rent_thb": 8000,
       "median_rent_thb": 11000,
       "max_rent_thb": 11000,
       "sample_count": 62,
@@ -4848,7 +4838,7 @@
     },
     "LST_1058": {
       "min_rent_thb": 6500,
-      "median_rent_thb": 7000,
+      "median_rent_thb": 6500,
       "max_rent_thb": 7000,
       "sample_count": 31,
       "source": "PropertyHub",
@@ -23592,7 +23582,7 @@
     },
     "BTS_E23": {
       "condo": {
-        "p25_monthly_thb": 9500,
+        "p25_monthly_thb": 9000,
         "median_monthly_thb": 10000,
         "p75_monthly_thb": 11000,
         "sample_count": 39,
@@ -24854,7 +24844,7 @@
         "updated_at": "2026-12-03"
       },
       "apartment": {
-        "p25_monthly_thb": 4300,
+        "p25_monthly_thb": 4400,
         "median_monthly_thb": 5900,
         "p75_monthly_thb": 8400,
         "sample_count": 40,
@@ -26442,7 +26432,7 @@
     },
     "MRT_YL18": {
       "condo": {
-        "p25_monthly_thb": 9500,
+        "p25_monthly_thb": 10000,
         "median_monthly_thb": 12000,
         "p75_monthly_thb": 14000,
         "sample_count": 60,
@@ -26484,7 +26474,7 @@
       "condo": {
         "p25_monthly_thb": 7500,
         "median_monthly_thb": 7500,
-        "p75_monthly_thb": 14000,
+        "p75_monthly_thb": 13000,
         "sample_count": 60,
         "source": "PropertyHub",
         "source_url": "https://propertyhub.in.th/เช่าคอนโด/mrt-ศรีด่าน",
@@ -26504,7 +26494,7 @@
       "condo": {
         "p25_monthly_thb": 7000,
         "median_monthly_thb": 7500,
-        "p75_monthly_thb": 14000,
+        "p75_monthly_thb": 13000,
         "sample_count": 60,
         "source": "PropertyHub",
         "source_url": "https://propertyhub.in.th/เช่าคอนโด/mrt-ศรีเทพา",
