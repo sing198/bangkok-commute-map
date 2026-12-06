@@ -7,6 +7,7 @@ import {
   Layers,
   Loader2,
   LocateFixed,
+  Map as MapIcon,
   Minus,
   Plus,
   RotateCcw,
@@ -56,6 +57,14 @@ interface CommuteMapProps {
   compareIds: string[];
 }
 
+type MapStyleKey = 'street' | 'minimal' | 'satellite';
+
+const MAP_STYLE_OPTIONS: Array<{ key: MapStyleKey; label: string; desc: string }> = [
+  { key: 'street', label: 'แผนที่', desc: 'ถนน + ชื่อซอยไทย' },
+  { key: 'minimal', label: 'มินิมอล', desc: 'พื้นเทาอ่อน เน้นสายรถไฟฟ้า' },
+  { key: 'satellite', label: 'ดาวเทียม', desc: 'ภาพถ่ายดาวเทียม + ถนน' },
+];
+
 const ZONE_HEX: Record<ZoneColor, string> = {
   green: '#10b981',
   yellow: '#f59e0b',
@@ -89,6 +98,7 @@ export function CommuteMap({
 }: CommuteMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const baseLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const canvasRendererRef = useRef<L.Canvas | null>(null);
   const officeMarkerRef = useRef<L.Marker | null>(null);
   const zonesLayerRef = useRef<L.LayerGroup | null>(null);
@@ -102,6 +112,8 @@ export function CommuteMap({
   const onInspectLineRef = useRef(onInspectLine);
   const skipNextPanRef = useRef(false);
   const [barExpanded, setBarExpanded] = useState(true);
+  const [mapStyle, setMapStyle] = useState<MapStyleKey>('street');
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
   const [clickedLinePin, setClickedLinePin] = useState<{
     lineKey: TransitLineKey;
     lat: number;
@@ -159,11 +171,8 @@ export function CommuteMap({
       preferCanvas: true,
     });
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-      subdomains: 'abcd',
-      maxZoom: 20,
-    }).addTo(map);
+    // Base tile layer group (managed by mapStyle effect — 100% free, zero API key)
+    baseLayerGroupRef.current = L.layerGroup().addTo(map);
 
     // Layer order: travel zones (bottom) -> rail lines -> active route -> listing pins -> user GPS dot
     zonesLayerRef.current = L.layerGroup().addTo(map);
@@ -192,6 +201,7 @@ export function CommuteMap({
     });
 
     map.on('click', (e: L.LeafletMouseEvent) => {
+      setStyleMenuOpen(false);
       onMoveOfficeRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
     });
 
@@ -207,9 +217,77 @@ export function CommuteMap({
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
+      baseLayerGroupRef.current = null;
       canvasRendererRef.current = null;
     };
   }, []);
+
+  // Swap free, keyless basemap layers cleanly when user switches style
+  useEffect(() => {
+    const group = baseLayerGroupRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    if (mapStyle === 'street') {
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxNativeZoom: 19,
+        maxZoom: 19,
+        zIndex: 1,
+        className: 'bkk-osm-clean',
+      }).addTo(group);
+    } else if (mapStyle === 'minimal') {
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        {
+          attribution: 'Tiles &copy; Esri',
+          maxNativeZoom: 16,
+          maxZoom: 19,
+          zIndex: 1,
+        }
+      ).addTo(group);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        {
+          attribution: '',
+          maxNativeZoom: 16,
+          maxZoom: 19,
+          zIndex: 2,
+          opacity: 0.9,
+        }
+      ).addTo(group);
+    } else {
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        {
+          attribution: 'Imagery &copy; Esri',
+          maxNativeZoom: 18,
+          maxZoom: 19,
+          zIndex: 1,
+        }
+      ).addTo(group);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+        {
+          attribution: '',
+          maxNativeZoom: 18,
+          maxZoom: 19,
+          zIndex: 2,
+          opacity: 0.85,
+        }
+      ).addTo(group);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        {
+          attribution: '',
+          maxNativeZoom: 18,
+          maxZoom: 19,
+          zIndex: 3,
+          opacity: 0.95,
+        }
+      ).addTo(group);
+    }
+  }, [mapStyle]);
 
   // Update office marker & pan smoothly when office changes
   useEffect(() => {
@@ -957,8 +1035,59 @@ export function CommuteMap({
         </div>
       )}
 
-      {/* Google Maps-style Bottom-Right Controls: Current Location + Zoom Stack */}
-      <div className="absolute bottom-7 right-3 z-[450] flex flex-col items-center gap-2">
+      {/* Google Maps-style Bottom-Right Controls: Map Style + Current Location + Zoom Stack */}
+      <div className="absolute bottom-7 right-3 z-[450] flex flex-col items-end gap-2">
+        {/* Map Style Switcher (Street / Minimal / Satellite) */}
+        <div className="relative">
+          {styleMenuOpen && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute bottom-0 right-12 w-48 overflow-hidden rounded-2xl border border-slate-200/90 bg-white/97 p-1.5 shadow-xl shadow-slate-900/15 backdrop-blur-md"
+            >
+              <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                รูปแบบแผนที่
+              </div>
+              {MAP_STYLE_OPTIONS.map((opt) => {
+                const active = mapStyle === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setMapStyle(opt.key);
+                      setStyleMenuOpen(false);
+                    }}
+                    className={`flex w-full flex-col rounded-xl px-2.5 py-1.5 text-left transition ${
+                      active
+                        ? 'bg-indigo-50 text-indigo-700'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center justify-between text-xs font-bold">
+                      <span>{opt.label}</span>
+                      {active && <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />}
+                    </span>
+                    <span className="text-[10px] text-slate-400">{opt.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setStyleMenuOpen((prev) => !prev)}
+            title="เปลี่ยนรูปแบบแผนที่ (ปกติ / มินิมอล / ดาวเทียม)"
+            aria-label="เปลี่ยนรูปแบบแผนที่"
+            className={`flex h-10 w-10 items-center justify-center rounded-xl border bg-white/95 shadow-lg shadow-slate-900/12 backdrop-blur-md transition active:scale-95 ${
+              styleMenuOpen || mapStyle !== 'street'
+                ? 'border-indigo-200 text-indigo-600 hover:bg-indigo-50'
+                : 'border-slate-200/90 text-slate-700 hover:bg-slate-50 hover:text-indigo-600'
+            }`}
+          >
+            <MapIcon className="h-5 w-5" />
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={handleLocateCurrentPosition}

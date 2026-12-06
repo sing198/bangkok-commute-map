@@ -81,6 +81,11 @@ input[type="range"].bkk-slider::-moz-range-thumb {
   background: #eef2f6;
 }
 
+/* Soft, clean palette for default OpenStreetMap tiles so transit lines pop */
+.bkk-osm-clean {
+  filter: saturate(0.76) brightness(1.03) contrast(0.95);
+}
+
 /* Crisp modern Leaflet tooltips */
 .leaflet-tooltip {
   border: 1px solid rgba(226, 232, 240, 0.95) !important;
