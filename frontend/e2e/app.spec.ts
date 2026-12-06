@@ -267,6 +267,7 @@ function makeBaseListings(isDual: boolean) {
 async function setupApiAndTileMocks(page: Page) {
   const tileHosts = new Set<string>();
   const searchUrls: string[] = [];
+  const compareBodies: Record<string, unknown>[] = [];
 
   // Block & track external map tile requests cleanly (verifying zero CARTO usage!)
   await page.route(/^https:\/\/(tile\.openstreetmap\.org|server\.arcgisonline\.com|.*carto.*)\/.*/, async (route) => {
@@ -301,9 +302,29 @@ async function setupApiAndTileMocks(page: Page) {
     const url = new URL(rawUrl);
     const isDual = Boolean(url.searchParams.get('lat_b') && url.searchParams.get('lng_b'));
     const maxTotal = Number(url.searchParams.get('max_total_budget') || '0');
+    const minWalk = Number(url.searchParams.get('min_walk_score') || '0');
+    const maxPark = Number(url.searchParams.get('max_park_m') || '0');
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase();
     let listings = makeBaseListings(isDual);
     if (maxTotal > 0) {
       listings = listings.filter((item) => (item.monthly_total_thb ?? 0) <= maxTotal);
+    }
+    if (minWalk > 0) {
+      listings = listings.filter((item) => (item.amenities?.score ?? 0) >= minWalk);
+    }
+    if (maxPark > 0) {
+      listings = listings.filter(
+        (item) => (item.amenities?.park_m ?? 0) > 0 && (item.amenities?.park_m ?? 0) <= maxPark
+      );
+    }
+    if (q) {
+      listings = listings.filter(
+        (item) =>
+          item.title_th.toLowerCase().includes(q) ||
+          item.title_en.toLowerCase().includes(q) ||
+          item.origin_station.name_th.toLowerCase().includes(q) ||
+          item.origin_station.name_en.toLowerCase().includes(q)
+      );
     }
 
     await route.fulfill({
@@ -365,15 +386,20 @@ async function setupApiAndTileMocks(page: Page) {
   });
 
   await page.route('**/api/commute/compare', async (route) => {
-    const items = makeBaseListings(false);
+    const reqBody = (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
+    compareBodies.push(reqBody);
+    const hasOfficeB = Boolean(reqBody.office_b);
+    const items = makeBaseListings(hasOfficeB);
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         office: { lat: 13.7367, lng: 100.5603 },
+        office_b: hasOfficeB ? reqBody.office_b : undefined,
         workdays: 22,
         walk_max_m: 800,
         nearest_office_stations: [{ station: MOCK_STATIONS[0], distance_m: 120 }],
+        nearest_office_b_stations: hasOfficeB ? [{ station: MOCK_STATIONS[4], distance_m: 160 }] : undefined,
         items,
         summary: {
           lowest_true_cost_id: 'LST_E2E_2',
@@ -387,7 +413,7 @@ async function setupApiAndTileMocks(page: Page) {
     });
   });
 
-  return { tileHosts, searchUrls };
+  return { tileHosts, searchUrls, compareBodies };
 }
 
 test.describe('Bangkok Commute Map E2E', () => {
@@ -461,7 +487,8 @@ test.describe('Bangkok Commute Map E2E', () => {
     await page.getByRole('button', { name: 'EN', exact: true }).click();
     await expect(page.getByText('Real rail commute & market rent finder')).toBeVisible();
     await expect(page.getByText('The Base Sukhumvit 77')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sweet-Spot Chart' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sweet-Spot', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Areas', exact: true })).toBeVisible();
   });
 
   test('Dual-Destination (2-person mode) renders A & B pins and combined commute', async ({ page }) => {
@@ -483,7 +510,7 @@ test.describe('Bangkok Commute Map E2E', () => {
 
     // Save first building -> open Shortlist modal -> add personal note
     await page.getByRole('button', { name: 'Save Ashton Asoke' }).click();
-    await page.getByRole('button', { name: /ที่บันทึกไว้/ }).click();
+    await page.getByRole('button', { name: /บันทึกไว้/ }).click();
     await expect(page.getByRole('heading', { name: 'ที่พักที่บันทึกไว้' })).toBeVisible();
 
     const noteInput = page.getByPlaceholder(/จดโน้ตส่วนตัว/);
@@ -492,7 +519,7 @@ test.describe('Bangkok Commute Map E2E', () => {
     await expect(page.getByText('นัดดูห้องวันเสาร์ 14:00')).toBeVisible();
 
     // Open lazy-loaded Sweet-Spot Pareto Chart modal
-    await page.getByRole('button', { name: 'กราฟจุดคุ้มค่า' }).click();
+    await page.getByRole('button', { name: 'กราฟคุ้มค่า', exact: true }).click();
     await expect(page.getByText('กราฟจุดคุ้มค่า (Rent vs Commute Sweet-Spot)')).toBeVisible();
     await expect(page.getByText(/จุดคุ้มค่าเด่น/)).toBeVisible();
     await page.getByRole('button', { name: 'ปิดกราฟจุดคุ้มค่า' }).click();
@@ -511,5 +538,51 @@ test.describe('Bangkok Commute Map E2E', () => {
     await expect(page.getByRole('button', { name: 'ปิดพรีวิวที่พัก' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'ปิดพรีวิวที่พัก' })).toHaveCount(0);
+  });
+
+  test('Walkability POI filters, Neighborhood Ranking modal, and 2-Person EN CompareModal', async ({ page }) => {
+    const { searchUrls, compareBodies } = await setupApiAndTileMocks(page);
+    await page.goto('/');
+
+    // 1) Walkability sort + POI 1-click filters send expected query params & filter results
+    await page.getByRole('button', { name: 'ทำเลดีสุด', exact: true }).click();
+    await expect.poll(() => searchUrls.some((u) => u.includes('sort=walkability'))).toBe(true);
+
+    await page.getByRole('button', { name: 'ใกล้สวน ≤1 กม.' }).click();
+    await expect.poll(() => searchUrls.some((u) => u.includes('max_park_m=1000'))).toBe(true);
+    await expect(page.getByText('แอชตัน อโศก')).toBeVisible();
+    await expect(page.getByText('เดอะ เบส สุขุมวิท 77')).toHaveCount(0);
+
+    // Clear park filter via removable active-filter chip in the drawer -> both buildings return
+    await page.getByRole('button', { name: 'ใกล้สวน ≤1 กม.' }).nth(1).click();
+    await expect(page.getByText('เดอะ เบส สุขุมวิท 77')).toBeVisible();
+
+    // 2) Open Neighborhood Ranking modal ("เทียบย่าน") -> verify stations & click On Nut to filter
+    await page.getByRole('button', { name: 'เทียบย่าน', exact: true }).click();
+    const areaDialog = page.getByRole('dialog');
+    await expect(areaDialog.getByText('เทียบย่าน / สถานีไหนคุ้มสุด?')).toBeVisible();
+    await expect(areaDialog.getByText('ย่านคุ้มค่าที่สุด (ค่ากลางต่ำสุด)')).toBeVisible();
+    await areaDialog.getByRole('button', { name: /อ่อนนุช/ }).first().click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByLabel('ค้นหาชื่อที่พัก สถานี หรือย่าน')).toHaveValue('อ่อนนุช');
+    await page.getByLabel('ล้างคำค้นหา').click();
+    await expect(page.getByText('แอชตัน อโศก')).toBeVisible();
+
+    // 3) Enable 2-Person mode, switch to EN, and open Dual-Mode CompareModal
+    await page.getByRole('button', { name: '2 คน', exact: true }).click();
+    await page.getByRole('button', { name: 'EN', exact: true }).click();
+
+    const compareBtns = page.getByRole('button', { name: 'Compare', exact: true });
+    await compareBtns.nth(0).click();
+    await compareBtns.nth(0).click();
+    await page.getByRole('button', { name: 'Compare now', exact: true }).click();
+
+    const cmpDialog = page.getByRole('dialog');
+    await expect(cmpDialog).toBeVisible();
+    await expect(cmpDialog.getByText('2-Person Mode (Office A + B)')).toBeVisible();
+    await expect(cmpDialog.getByText('Walkability Score').first()).toBeVisible();
+    await expect(cmpDialog.getByText('Person A').first()).toBeVisible();
+    await expect(cmpDialog.getByText('Person B').first()).toBeVisible();
+    expect(compareBodies.some((b) => Boolean(b.office_b))).toBe(true);
   });
 });

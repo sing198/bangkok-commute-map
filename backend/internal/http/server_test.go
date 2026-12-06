@@ -184,4 +184,14 @@ func TestSearchDualOfficeValidation(t *testing.T) {
 	if rec2.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for out-of-Bangkok lat_b, got %d: %s", rec2.Code, rec2.Body.String())
 	}
+
+	// Out-of-Bangkok office_b in POST /api/commute/compare must fail with 400.
+	payload := bytes.NewBufferString(`{"office":{"lat":13.7367,"lng":100.5603},"office_b":{"lat":18.7883,"lng":98.9853},"listing_ids":["LST_001","LST_002"]}`)
+	req3 := httptest.NewRequest(http.MethodPost, "/api/commute/compare", payload)
+	req3.Header.Set("Content-Type", "application/json")
+	rec3 := httptest.NewRecorder()
+	router.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for out-of-Bangkok office_b in compare, got %d: %s", rec3.Code, rec3.Body.String())
+	}
 }

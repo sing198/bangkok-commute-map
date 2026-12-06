@@ -287,6 +287,10 @@ func (s *Server) handleCommuteSearch(c *gin.Context) {
 	maxCommuteBudget, _ := strconv.Atoi(c.DefaultQuery("max_commute_budget", "0"))
 	maxRent, _ := strconv.Atoi(c.Query("max_rent"))
 	maxTotalBudget, _ := strconv.Atoi(c.Query("max_total_budget"))
+	minWalkScore, _ := strconv.Atoi(c.Query("min_walk_score"))
+	maxConvM, _ := strconv.Atoi(c.Query("max_conv_m"))
+	maxMallM, _ := strconv.Atoi(c.Query("max_mall_m"))
+	maxParkM, _ := strconv.Atoi(c.Query("max_park_m"))
 	verifiedOnly := c.Query("verified_only") == "true" || c.Query("verified_only") == "1"
 	workdays, _ := strconv.Atoi(c.DefaultQuery("workdays", "22"))
 	walkMaxM, _ := strconv.Atoi(c.DefaultQuery("walk_max_m", "800"))
@@ -308,6 +312,10 @@ func (s *Server) handleCommuteSearch(c *gin.Context) {
 		OriginLines:      strings.Split(c.Query("origin_lines"), ","),
 		Query:            c.Query("q"),
 		VerifiedOnly:     verifiedOnly,
+		MinWalkScore:     minWalkScore,
+		MaxConvM:         maxConvM,
+		MaxMallM:         maxMallM,
+		MaxParkM:         maxParkM,
 		Workdays:         workdays,
 		WalkMaxM:         walkMaxM,
 		Sort:             sortBy,
@@ -340,6 +348,10 @@ func (s *Server) handleCommuteCompare(c *gin.Context) {
 	}
 	if req.Office.Lat < 13.45 || req.Office.Lat > 14.12 || req.Office.Lng < 100.25 || req.Office.Lng > 100.98 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "office coordinates must be within Greater Bangkok"})
+		return
+	}
+	if req.OfficeB != nil && (req.OfficeB.Lat < 13.45 || req.OfficeB.Lat > 14.12 || req.OfficeB.Lng < 100.25 || req.OfficeB.Lng > 100.98) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "office_b coordinates must be within Greater Bangkok"})
 		return
 	}
 

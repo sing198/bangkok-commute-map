@@ -59,6 +59,10 @@ export async function searchCommute(
     qs.set('lng_b', officeB.lng.toFixed(5));
   }
   if (filters.propertyType !== 'all') qs.set('property_type', filters.propertyType);
+  if (filters.minWalkScore > 0) qs.set('min_walk_score', String(filters.minWalkScore));
+  if (filters.maxConvM > 0) qs.set('max_conv_m', String(filters.maxConvM));
+  if (filters.maxMallM > 0) qs.set('max_mall_m', String(filters.maxMallM));
+  if (filters.maxParkM > 0) qs.set('max_park_m', String(filters.maxParkM));
   if (originLines) qs.set('origin_lines', originLines);
   if (query) qs.set('q', query);
 
@@ -82,6 +86,7 @@ export async function searchCommute(
 
 export async function compareListings(
   office: OfficePoint,
+  officeB: OfficePoint | null,
   workdays: number,
   walkMaxM: number,
   listingIds: string[],
@@ -94,6 +99,7 @@ export async function compareListings(
     signal,
     body: JSON.stringify({
       office,
+      office_b: officeB ?? undefined,
       workdays,
       walk_max_m: walkMaxM,
       listing_ids: listingIds,

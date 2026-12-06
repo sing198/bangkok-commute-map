@@ -758,3 +758,82 @@ func TestLoadBuildingAmenities(t *testing.T) {
 		}
 	}
 }
+
+func TestWalkabilitySortAndPOIFiltersAndDualCompareSummary(t *testing.T) {
+	highWalk := ListingResult{
+		ID:        "LST_HIGH_WALK",
+		Cost:      transit.CommuteCostSummary{OneWayMinutes: 24, MonthlyCommuteTHB: 1500, MonthlyCommuteHours: 17.6},
+		Amenities: &BuildingAmenities{Score: 92, ConvM: 120, MallM: 450, ParkM: 600},
+	}
+	lowWalk := ListingResult{
+		ID:        "LST_LOW_WALK",
+		Cost:      transit.CommuteCostSummary{OneWayMinutes: 12, MonthlyCommuteTHB: 900, MonthlyCommuteHours: 8.8},
+		Amenities: &BuildingAmenities{Score: 48, ConvM: 520, MallM: 1800, ParkM: 2200},
+	}
+	noAmenities := ListingResult{
+		ID:   "LST_NO_AM",
+		Cost: transit.CommuteCostSummary{OneWayMinutes: 10, MonthlyCommuteTHB: 800, MonthlyCommuteHours: 7.3},
+	}
+
+	// Sort by walkability puts highest OSM score first regardless of commute time.
+	list := []ListingResult{noAmenities, lowWalk, highWalk}
+	sortListings(list, "walkability")
+	if list[0].ID != "LST_HIGH_WALK" || list[1].ID != "LST_LOW_WALK" || list[2].ID != "LST_NO_AM" {
+		t.Fatalf("unexpected walkability sort order: %s, %s, %s", list[0].ID, list[1].ID, list[2].ID)
+	}
+
+	// POI filters exclude non-matching and missing amenities.
+	p := NormalizeParams(SearchParams{
+		MaxMinutes:   45,
+		MinWalkScore: 70,
+		MaxConvM:     300,
+		MaxMallM:     1000,
+		MaxParkM:     1000,
+		Sort:         "walkability",
+	})
+	if p.Sort != "walkability" {
+		t.Fatalf("expected walkability sort to be preserved, got %q", p.Sort)
+	}
+	if !matchesSearchFilters(highWalk, p) {
+		t.Errorf("expected highWalk to pass walkability & POI filters")
+	}
+	if matchesSearchFilters(lowWalk, p) {
+		t.Errorf("expected lowWalk to fail walkability & POI filters")
+	}
+	if matchesSearchFilters(noAmenities, p) {
+		t.Errorf("expected listing without amenities to fail min_walk_score filter")
+	}
+
+	// Cache key must change when POI filters change.
+	k1 := QuantizedCacheKey(NormalizeParams(SearchParams{Lat: 13.7367, Lng: 100.5603}))
+	k2 := QuantizedCacheKey(NormalizeParams(SearchParams{Lat: 13.7367, Lng: 100.5603, MinWalkScore: 70, MaxConvM: 300}))
+	if k1 == k2 {
+		t.Errorf("expected distinct cache keys when walkability/POI filters differ")
+	}
+
+	// Dual-office compare summary must aggregate both Person A and Person B commute metrics.
+	dualBalanced := mergeDualListingResult(
+		ListingResult{ID: "DUAL_BAL", EstimatedRentTHB: 15000, Cost: transit.CommuteCostSummary{OneWayMinutes: 15, MonthlyCommuteTHB: 1100, MonthlyCommuteHours: 11.0}},
+		ListingResult{ID: "DUAL_BAL", EstimatedRentTHB: 15000, Cost: transit.CommuteCostSummary{OneWayMinutes: 18, MonthlyCommuteTHB: 1300, MonthlyCommuteHours: 13.2}},
+	)
+	dualFar := mergeDualListingResult(
+		ListingResult{ID: "DUAL_FAR", EstimatedRentTHB: 18000, Cost: transit.CommuteCostSummary{OneWayMinutes: 10, MonthlyCommuteTHB: 800, MonthlyCommuteHours: 7.3}},
+		ListingResult{ID: "DUAL_FAR", EstimatedRentTHB: 18000, Cost: transit.CommuteCostSummary{OneWayMinutes: 35, MonthlyCommuteTHB: 2200, MonthlyCommuteHours: 25.7}},
+	)
+	summary := buildCompareSummary([]ListingResult{dualFar, dualBalanced})
+	if summary.FastestCommuteID != "DUAL_BAL" {
+		t.Errorf("expected DUAL_BAL (max 18m) to beat DUAL_FAR (max 35m), got %s", summary.FastestCommuteID)
+	}
+	if summary.LowestCommuteCostID != "DUAL_BAL" {
+		t.Errorf("expected DUAL_BAL (2,400 THB) to have lowest combined commute cost, got %s", summary.LowestCommuteCostID)
+	}
+	if summary.MaxMonthlyCommuteSavingsTHB != 600 {
+		t.Errorf("expected 600 THB combined commute savings (3000-2400), got %d", summary.MaxMonthlyCommuteSavingsTHB)
+	}
+	if summary.LowestTrueCostID != "DUAL_BAL" || summary.MaxMonthlySavingsTHB != 3600 {
+		t.Errorf("expected DUAL_BAL lowest combined true cost with 3600 THB savings, got id=%s savings=%d", summary.LowestTrueCostID, summary.MaxMonthlySavingsTHB)
+	}
+	if summary.MaxMonthlyHoursSaved != 8.8 {
+		t.Errorf("expected 8.8 combined monthly hours saved (33.0-24.2), got %.1f", summary.MaxMonthlyHoursSaved)
+	}
+}

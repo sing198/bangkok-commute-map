@@ -32,6 +32,7 @@ const SHARED_PARAMS = [
   'cm_v', 'cm_lat', 'cm_lng', 'cm_preset', 'cm_place', 'cm_station',
   'cm_lat_b', 'cm_lng_b', 'cm_preset_b', 'cm_place_b', 'cm_station_b',
   'cm_minutes', 'cm_rent', 'cm_total', 'cm_commute', 'cm_type', 'cm_verified', 'cm_days', 'cm_walk',
+  'cm_walk_score', 'cm_conv', 'cm_mall', 'cm_park',
   'cm_sort', 'cm_lines', 'cm_query', 'cm_pick', 'cm_compare', 'cm_routes', 'cm_sl',
 ];
 
@@ -125,11 +126,20 @@ export function parseSharedSearch(url: URL, defaults: SharedSearchState): Shared
       propertyType: propertyType === 'condo' || propertyType === 'apartment' || propertyType === 'all'
         ? propertyType : defaults.filters.propertyType,
       verifiedOnly: verifiedOnly === '1' || (verifiedOnly !== '0' && defaults.filters.verifiedOnly),
+      minWalkScore: readNumber(params.get('cm_walk_score'), 0, 100) ?? defaults.filters.minWalkScore,
+      maxConvM: readNumber(params.get('cm_conv'), 0, 2000) ?? defaults.filters.maxConvM,
+      maxMallM: readNumber(params.get('cm_mall'), 0, 5000) ?? defaults.filters.maxMallM,
+      maxParkM: readNumber(params.get('cm_park'), 0, 5000) ?? defaults.filters.maxParkM,
       workdays: readNumber(params.get('cm_days'), 1, 31) ?? defaults.filters.workdays,
       walkMaxM: readNumber(params.get('cm_walk'), 400, 1200) ?? defaults.filters.walkMaxM,
     },
-    sortMode: sortMode === 'time' || sortMode === 'commute_cost' || sortMode === 'true_cost'
-      ? sortMode : defaults.sortMode,
+    sortMode:
+      sortMode === 'time' ||
+      sortMode === 'commute_cost' ||
+      sortMode === 'true_cost' ||
+      sortMode === 'walkability'
+        ? sortMode
+        : defaults.sortMode,
     originLines: readLines(params.get('cm_lines')),
     query: cleanText(params.get('cm_query'), SHARED_SEARCH_QUERY_LIMIT),
     comparePicks,
@@ -160,6 +170,10 @@ export function buildSharedSearchUrl(url: URL, state: SharedSearchState): URL {
   params.set('cm_verified', filters.verifiedOnly ? '1' : '0');
   params.set('cm_days', String(filters.workdays));
   params.set('cm_walk', String(filters.walkMaxM));
+  if (filters.minWalkScore > 0) params.set('cm_walk_score', String(filters.minWalkScore));
+  if (filters.maxConvM > 0) params.set('cm_conv', String(filters.maxConvM));
+  if (filters.maxMallM > 0) params.set('cm_mall', String(filters.maxMallM));
+  if (filters.maxParkM > 0) params.set('cm_park', String(filters.maxParkM));
   params.set('cm_sort', state.sortMode);
 
   const optional = {

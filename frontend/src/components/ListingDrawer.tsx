@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BarChart3,
   Bike,
   Check,
   Clock,
@@ -177,6 +178,7 @@ interface ListingDrawerProps {
   onToggleSave: (listing: ListingResult) => void;
   onOpenShortlist: () => void;
   onOpenSweetSpot: () => void;
+  onOpenNeighborhoods: () => void;
   onResetFilters: () => void;
   onExpandCommuteTime: () => void;
   maxMinutes: number;
@@ -217,6 +219,7 @@ export function ListingDrawer({
   onToggleSave,
   onOpenShortlist,
   onOpenSweetSpot,
+  onOpenNeighborhoods,
   onResetFilters,
   onExpandCommuteTime,
   maxMinutes,
@@ -283,31 +286,41 @@ export function ListingDrawer({
           {shareStatus === 'failed' && t('คัดลอกลิงก์ไม่ได้ ลองคัดลอกจากแถบที่อยู่', 'Copy failed; copy from the address bar')}
         </div>
 
-        {/* Feature Shortcuts: Sweet-Spot Pareto Chart + Saved Shortlist */}
-        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+        {/* Feature Shortcuts: Sweet-Spot Chart + Neighborhood Ranking + Saved Shortlist */}
+        <div className="mt-2.5 grid grid-cols-3 gap-1.5">
           <button
             type="button"
             onClick={onOpenSweetSpot}
             disabled={loading || listings.length === 0}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200/90 bg-emerald-50/80 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 transition hover:border-emerald-300 hover:bg-emerald-100/80 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-emerald-200/90 bg-emerald-50/80 px-2 py-1.5 text-[11px] font-bold text-emerald-800 transition hover:border-emerald-300 hover:bg-emerald-100/80 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <TrendingDown className="h-3.5 w-3.5 text-emerald-600" />
-            <span>{t('กราฟจุดคุ้มค่า', 'Sweet-Spot Chart')}</span>
+            <TrendingDown className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            <span>{t('กราฟคุ้มค่า', 'Sweet-Spot')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenNeighborhoods}
+            disabled={loading || listings.length === 0}
+            className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-indigo-200/90 bg-indigo-50/80 px-2 py-1.5 text-[11px] font-bold text-indigo-800 transition hover:border-indigo-300 hover:bg-indigo-100/80 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <BarChart3 className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+            <span>{t('เทียบย่าน', 'Areas')}</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenShortlist}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-bold transition ${
               savedCount > 0
                 ? 'border-rose-200 bg-rose-50/90 text-rose-700 hover:bg-rose-100/80'
                 : 'border-slate-200 bg-slate-50/80 text-slate-600 hover:border-rose-200 hover:bg-rose-50/60 hover:text-rose-700'
             }`}
           >
             <Heart
-              className={`h-3.5 w-3.5 ${savedCount > 0 ? 'fill-rose-500 text-rose-500' : ''}`}
+              className={`h-3.5 w-3.5 shrink-0 ${savedCount > 0 ? 'fill-rose-500 text-rose-500' : ''}`}
             />
-            <span>{t('ที่บันทึกไว้', 'Saved')}</span>
+            <span>{t('บันทึกไว้', 'Saved')}</span>
             {savedCount > 0 && (
               <span className="rounded-full bg-rose-500 px-1.5 py-0.2 text-[10px] font-extrabold text-white tabular-nums">
                 {savedCount}
@@ -316,43 +329,55 @@ export function ListingDrawer({
           </button>
         </div>
 
-        {/* 3-Tab Segmented Sort */}
-        <div className="mt-2 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
+        {/* 4-Tab Segmented Sort */}
+        <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">
           <button
             type="button"
             onClick={() => onChangeSortMode('time')}
             aria-pressed={sortMode === 'time'}
-            className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+            className={`rounded-lg py-1.5 text-[10.5px] font-semibold transition ${
               sortMode === 'time'
                 ? 'bg-white text-indigo-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            {isDualMode ? t('สมดุลสุด (2 คน)', 'Best Midpoint') : t('เร็วสุด', 'Fastest')}
+            {isDualMode ? t('สมดุล 2 คน', 'Midpoint') : t('เร็วสุด', 'Fastest')}
           </button>
           <button
             type="button"
             onClick={() => onChangeSortMode('commute_cost')}
             aria-pressed={sortMode === 'commute_cost'}
-            className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+            className={`rounded-lg py-1.5 text-[10.5px] font-semibold transition ${
               sortMode === 'commute_cost'
                 ? 'bg-white text-indigo-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            {isDualMode ? t('เดินทาง 2 คนถูกสุด', 'Lowest 2P Fare') : t('เดินทางถูกสุด', 'Lowest Fare')}
+            {t('เดินทางถูก', 'Low Fare')}
           </button>
           <button
             type="button"
             onClick={() => onChangeSortMode('true_cost')}
             aria-pressed={sortMode === 'true_cost'}
-            className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+            className={`rounded-lg py-1.5 text-[10.5px] font-semibold transition ${
               sortMode === 'true_cost'
                 ? 'bg-white text-teal-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            {t('งบรวมต่ำสุด', 'Lowest Total')}
+            {t('งบรวมต่ำ', 'Low Total')}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeSortMode('walkability')}
+            aria-pressed={sortMode === 'walkability'}
+            className={`rounded-lg py-1.5 text-[10.5px] font-semibold transition ${
+              sortMode === 'walkability'
+                ? 'bg-white text-emerald-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t('ทำเลดีสุด', 'Walkable')}
           </button>
         </div>
 

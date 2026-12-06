@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BarChart3,
   Heart,
   List,
   Map as MapIcon,
@@ -30,6 +31,11 @@ const ShortlistModal = lazy(() =>
 );
 const SweetSpotChartModal = lazy(() =>
   import('./components/SweetSpotChartModal').then((m) => ({ default: m.SweetSpotChartModal }))
+);
+const NeighborhoodRankingModal = lazy(() =>
+  import('./components/NeighborhoodRankingModal').then((m) => ({
+    default: m.NeighborhoodRankingModal,
+  }))
 );
 import type {
   CompareResponse,
@@ -80,6 +86,10 @@ const DEFAULT_FILTERS: SearchFilters = {
   maxCommuteBudget: 0,
   propertyType: 'all',
   verifiedOnly: false,
+  minWalkScore: 0,
+  maxConvM: 0,
+  maxMallM: 0,
+  maxParkM: 0,
   workdays: 22,
   walkMaxM: 800,
 };
@@ -164,6 +174,7 @@ export default function App() {
     () => Boolean(initialSearch.sharedShortlist && initialSearch.sharedShortlist.length > 0)
   );
   const [sweetSpotOpen, setSweetSpotOpen] = useState(false);
+  const [neighborhoodOpen, setNeighborhoodOpen] = useState(false);
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lng: number; tick: number } | null>(null);
   const [toast, setToast] = useState<{
     id: number;
@@ -252,12 +263,26 @@ export default function App() {
   const completedOffice = completedSearch?.request.office === office
     ? completedSearch.data?.office
     : undefined;
+  const completedOfficeB =
+    officeB && completedSearch?.request.officeB === officeB
+      ? completedSearch.data?.office_b
+      : undefined;
   const compareLat = completedOffice?.lat ?? Number(office.lat.toFixed(5));
   const compareLng = completedOffice?.lng ?? Number(office.lng.toFixed(5));
+  const compareLatB = officeB
+    ? (completedOfficeB?.lat ?? Number(officeB.lat.toFixed(5)))
+    : null;
+  const compareLngB = officeB
+    ? (completedOfficeB?.lng ?? Number(officeB.lng.toFixed(5)))
+    : null;
   const compareRequest = useMemo(() => {
     if (!compareOpen || compareIds.length < 2) return null;
     return {
       office: { lat: compareLat, lng: compareLng },
+      officeB:
+        compareLatB !== null && compareLngB !== null
+          ? { lat: compareLatB, lng: compareLngB }
+          : null,
       workdays: filters.workdays,
       walkMaxM: filters.walkMaxM,
       listingIds: compareIds,
@@ -267,8 +292,8 @@ export default function App() {
       refreshTick,
     };
   }, [
-    compareOpen, compareIds, compareLat, compareLng, filters.workdays, filters.walkMaxM,
-    comparePicks, refreshTick, useSelectedRoutes,
+    compareOpen, compareIds, compareLat, compareLng, compareLatB, compareLngB,
+    filters.workdays, filters.walkMaxM, comparePicks, refreshTick, useSelectedRoutes,
   ]);
   const [completedCompare, setCompletedCompare] = useState<{
     request: NonNullable<typeof compareRequest>;
@@ -373,8 +398,8 @@ export default function App() {
   useEffect(() => {
     if (!compareRequest) return;
     const controller = new AbortController();
-    const { office, workdays, walkMaxM, listingIds, routes } = compareRequest;
-    compareListings(office, workdays, walkMaxM, listingIds, routes, controller.signal)
+    const { office, officeB, workdays, walkMaxM, listingIds, routes } = compareRequest;
+    compareListings(office, officeB, workdays, walkMaxM, listingIds, routes, controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setCompletedCompare({ request: compareRequest, data });
       })
@@ -633,6 +658,8 @@ export default function App() {
       if (e.key !== 'Escape') return;
       if (shortlistOpen) {
         setShortlistOpen(false);
+      } else if (neighborhoodOpen) {
+        setNeighborhoodOpen(false);
       } else if (sweetSpotOpen) {
         setSweetSpotOpen(false);
       } else if (reportListing) {
@@ -649,6 +676,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     shortlistOpen,
+    neighborhoodOpen,
     sweetSpotOpen,
     reportListing,
     compareOpen,
@@ -776,6 +804,26 @@ export default function App() {
     setMobileTab('map');
   }, []);
 
+  const handleSelectNeighborhoodStation = useCallback(
+    (station: Station) => {
+      const stationName = getStationDisplayName(station, lang);
+      setNeighborhoodOpen(false);
+      setQuery(stationName);
+      setFocusTarget((prev) => ({
+        lat: station.lat,
+        lng: station.lng,
+        tick: (prev?.tick ?? 0) + 1,
+      }));
+      setMobileTab('list');
+      showToast(
+        t(`กรองดูที่พักย่าน ${stationName} แล้ว`, `Filtered to ${stationName} area`),
+        t('ล้าง', 'Clear'),
+        () => setQuery('')
+      );
+    },
+    [lang, showToast, t]
+  );
+
   const handleCompareSaved = useCallback((ids: string[]) => {
     const picks = ids.slice(0, 3).map((id) => {
       const live = displayedListings.find((item) => item.id === id);
@@ -866,6 +914,10 @@ export default function App() {
     filters.maxTotalBudget > 0 ||
     filters.maxCommuteBudget !== DEFAULT_FILTERS.maxCommuteBudget ||
     filters.verifiedOnly !== DEFAULT_FILTERS.verifiedOnly ||
+    filters.minWalkScore > 0 ||
+    filters.maxConvM > 0 ||
+    filters.maxMallM > 0 ||
+    filters.maxParkM > 0 ||
     filters.workdays !== DEFAULT_FILTERS.workdays ||
     filters.walkMaxM !== DEFAULT_FILTERS.walkMaxM ||
     filters.propertyType !== 'all' ||
@@ -896,6 +948,40 @@ export default function App() {
         key: 'total-budget',
         label: `${t('รวม', 'Total')} ≤ ฿${filters.maxTotalBudget.toLocaleString()}${t('/ด.', '/mo')}`,
         onRemove: () => setFilters((prev) => ({ ...prev, maxTotalBudget: 0 })),
+      });
+    }
+    if (filters.minWalkScore > 0) {
+      tags.push({
+        key: 'walk-score',
+        label: t(`ทำเลดี ≥${filters.minWalkScore}`, `Walk ≥${filters.minWalkScore}`),
+        onRemove: () => setFilters((prev) => ({ ...prev, minWalkScore: 0 })),
+      });
+    }
+    if (filters.maxConvM > 0) {
+      tags.push({
+        key: 'conv-m',
+        label: t(`7-11 ≤${filters.maxConvM} ม.`, `7-11 ≤${filters.maxConvM}m`),
+        onRemove: () => setFilters((prev) => ({ ...prev, maxConvM: 0 })),
+      });
+    }
+    if (filters.maxMallM > 0) {
+      tags.push({
+        key: 'mall-m',
+        label: t(
+          `ใกล้ห้าง ≤${filters.maxMallM >= 1000 ? `${filters.maxMallM / 1000} กม.` : `${filters.maxMallM} ม.`}`,
+          `Mall ≤${filters.maxMallM >= 1000 ? `${filters.maxMallM / 1000}km` : `${filters.maxMallM}m`}`
+        ),
+        onRemove: () => setFilters((prev) => ({ ...prev, maxMallM: 0 })),
+      });
+    }
+    if (filters.maxParkM > 0) {
+      tags.push({
+        key: 'park-m',
+        label: t(
+          `ใกล้สวน ≤${filters.maxParkM >= 1000 ? `${filters.maxParkM / 1000} กม.` : `${filters.maxParkM} ม.`}`,
+          `Park ≤${filters.maxParkM >= 1000 ? `${filters.maxParkM / 1000}km` : `${filters.maxParkM}m`}`
+        ),
+        onRemove: () => setFilters((prev) => ({ ...prev, maxParkM: 0 })),
       });
     }
     if (lineHighlight.filterOnly && lineHighlight.lines.length > 0) {
@@ -930,6 +1016,10 @@ export default function App() {
     filters.propertyType,
     filters.maxRent,
     filters.maxTotalBudget,
+    filters.minWalkScore,
+    filters.maxConvM,
+    filters.maxMallM,
+    filters.maxParkM,
     lineHighlight.filterOnly,
     lineHighlight.lines,
     filters.maxCommuteBudget,
@@ -968,6 +1058,14 @@ export default function App() {
             className="rounded-lg border border-emerald-200 bg-emerald-50 p-1.5 text-emerald-700"
           >
             <TrendingDown className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setNeighborhoodOpen(true)}
+            aria-label={t('เทียบย่าน / สถานี', 'Neighborhood Ranking')}
+            className="rounded-lg border border-indigo-200 bg-indigo-50 p-1.5 text-indigo-700"
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
@@ -1101,6 +1199,7 @@ export default function App() {
           onToggleSave={handleToggleSaveListing}
           onOpenShortlist={() => setShortlistOpen(true)}
           onOpenSweetSpot={() => setSweetSpotOpen(true)}
+          onOpenNeighborhoods={() => setNeighborhoodOpen(true)}
           onResetFilters={handleResetFilters}
           onExpandCommuteTime={() => setFilters((prev) => ({ ...prev, maxMinutes: 45 }))}
           maxMinutes={filters.maxMinutes}
@@ -1188,6 +1287,19 @@ export default function App() {
             onSelectListing={handleFocusListing}
             onToggleSave={handleToggleSaveListing}
             onClose={() => setSweetSpotOpen(false)}
+          />
+        )}
+
+        {neighborhoodOpen && (
+          <NeighborhoodRankingModal
+            open={neighborhoodOpen}
+            listings={displayedListings}
+            reachableStations={stationData?.reachable_stations ?? EMPTY_REACHABLE_STATIONS}
+            isDualMode={isDualMode}
+            officeALabel={officeALabel}
+            officeBLabel={officeBLabel}
+            onSelectStationArea={handleSelectNeighborhoodStation}
+            onClose={() => setNeighborhoodOpen(false)}
           />
         )}
 

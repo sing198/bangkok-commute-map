@@ -10,9 +10,12 @@ import {
   Home,
   MapPin,
   RotateCcw,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
+  Store,
   Tag,
+  Trees,
   User,
   Users,
   Wallet,
@@ -751,6 +754,113 @@ export function FilterSidebar({
             <span>15 {t('นาที', 'min')}</span>
             <span>35 {t('นาที', 'min')}</span>
             <span>60 {t('นาที', 'min')}</span>
+          </div>
+        </section>
+
+        {/* Walkability & Nearby OSM POI Quick Filters */}
+        <section>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+              <Footprints className="h-3.5 w-3.5 text-teal-600" />
+              {t('ทำเลและสิ่งอำนวยความสะดวก', 'Walkability & Nearby POIs')}
+            </span>
+            {(filters.minWalkScore > 0 ||
+              filters.maxConvM > 0 ||
+              filters.maxMallM > 0 ||
+              filters.maxParkM > 0) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeFilters({
+                    ...filters,
+                    minWalkScore: 0,
+                    maxConvM: 0,
+                    maxMallM: 0,
+                    maxParkM: 0,
+                  })
+                }
+                className="text-[10.5px] font-semibold text-slate-400 hover:text-rose-600"
+              >
+                {t('ล้าง', 'Clear')}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              aria-pressed={filters.minWalkScore >= 70}
+              onClick={() =>
+                onChangeFilters({
+                  ...filters,
+                  minWalkScore: filters.minWalkScore >= 70 ? 0 : 70,
+                })
+              }
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition ${
+                filters.minWalkScore >= 70
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-2xs ring-1 ring-emerald-500/20'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-300 hover:bg-emerald-50/40'
+              }`}
+            >
+              <Footprints className="h-3 w-3 shrink-0 text-emerald-600" />
+              <span>{t('ทำเลดี ≥70', 'Walk ≥70')}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={filters.maxConvM > 0}
+              onClick={() =>
+                onChangeFilters({
+                  ...filters,
+                  maxConvM: filters.maxConvM > 0 ? 0 : 300,
+                })
+              }
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition ${
+                filters.maxConvM > 0
+                  ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-2xs ring-1 ring-teal-500/20'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-teal-300 hover:bg-teal-50/40'
+              }`}
+            >
+              <Store className="h-3 w-3 shrink-0 text-teal-600" />
+              <span>{t('7-11 ≤300 ม.', '7-11 ≤300m')}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={filters.maxMallM > 0}
+              onClick={() =>
+                onChangeFilters({
+                  ...filters,
+                  maxMallM: filters.maxMallM > 0 ? 0 : 1000,
+                })
+              }
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition ${
+                filters.maxMallM > 0
+                  ? 'border-violet-500 bg-violet-50 text-violet-800 shadow-2xs ring-1 ring-violet-500/20'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:bg-violet-50/40'
+              }`}
+            >
+              <ShoppingBag className="h-3 w-3 shrink-0 text-violet-600" />
+              <span>{t('ใกล้ห้าง ≤1 กม.', 'Mall ≤1km')}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={filters.maxParkM > 0}
+              onClick={() =>
+                onChangeFilters({
+                  ...filters,
+                  maxParkM: filters.maxParkM > 0 ? 0 : 1000,
+                })
+              }
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition ${
+                filters.maxParkM > 0
+                  ? 'border-green-500 bg-green-50 text-green-800 shadow-2xs ring-1 ring-green-500/20'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-green-300 hover:bg-green-50/40'
+              }`}
+            >
+              <Trees className="h-3 w-3 shrink-0 text-green-600" />
+              <span>{t('ใกล้สวน ≤1 กม.', 'Park ≤1km')}</span>
+            </button>
           </div>
         </section>
 

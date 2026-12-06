@@ -27,7 +27,7 @@ export const OPERATOR_PILL_STYLE: Record<OperatorCode, string> = {
   SRT_RED: 'bg-red-100 text-red-800',
 };
 
-export type SortMode = 'time' | 'commute_cost' | 'true_cost';
+export type SortMode = 'time' | 'commute_cost' | 'true_cost' | 'walkability';
 export type PropertyTypeFilter = 'all' | 'condo' | 'apartment';
 
 export interface OfficePreset {
@@ -232,6 +232,10 @@ export interface SearchFilters {
   maxCommuteBudget: number; // 0 = unlimited; factual monthly rail+feeder budget in THB
   propertyType: PropertyTypeFilter;
   verifiedOnly: boolean;
+  minWalkScore: number; // 0 = any; 0-100 minimum OSM walkability score
+  maxConvM: number; // 0 = any; max meters to nearest convenience store (7-11 etc.)
+  maxMallM: number; // 0 = any; max meters to nearest mall
+  maxParkM: number; // 0 = any; max meters to nearest park
   workdays: number;
   walkMaxM: number;
 }
@@ -249,6 +253,10 @@ export interface SearchResponse {
     origin_lines?: string[];
     q?: string;
     verified_only: boolean;
+    min_walk_score?: number;
+    max_conv_m?: number;
+    max_mall_m?: number;
+    max_park_m?: number;
     workdays: number;
     walk_max_m: number;
     sort: SortMode;
@@ -280,9 +288,11 @@ export interface CompareSummary {
 
 export interface CompareResponse {
   office: OfficePoint;
+  office_b?: OfficePoint;
   workdays: number;
   walk_max_m: number;
   nearest_office_stations: NearestStation[];
+  nearest_office_b_stations?: NearestStation[];
   items: ListingResult[];
   summary: CompareSummary;
 }
