@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tk/bangkok-commute-map/backend/internal/commute"
+	"github.com/tk/bangkok-commute-map/backend/internal/transit"
 )
 
 func init() {
@@ -74,5 +76,63 @@ func TestSearchAndCompareValidation(t *testing.T) {
 	router.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 when commute service is nil, got %d", rec2.Code)
+	}
+}
+
+func TestTransitNetworkEndpoint(t *testing.T) {
+	stations := []transit.Station{
+		{ID: "BTS_CEN", NameTH: "สยาม", NameEN: "Siam", LineCode: "BTS_SUK", Operator: "BTS", Lat: 13.7456, Lng: 100.5341},
+		{ID: "BTS_E4", NameTH: "อโศก", NameEN: "Asok", LineCode: "BTS_SUK", Operator: "BTS", Lat: 13.7370, Lng: 100.5603},
+		{ID: "BTS_S1", NameTH: "ราชดำริ", NameEN: "Ratchadamri", LineCode: "BTS_SIL", Operator: "BTS", Lat: 13.7394, Lng: 100.5393},
+		{ID: "BTS_G2", NameTH: "เจริญนคร", NameEN: "Charoen Nakhon", LineCode: "BTS_GOLD", Operator: "BTS_GOLD", Lat: 13.7267, Lng: 100.5105},
+		{ID: "SRT_RN01", NameTH: "กรุงเทพอภิวัฒน์", NameEN: "Krung Thep Aphiwat", LineCode: "SRT_DR", Operator: "SRT_RED", Lat: 13.8040, Lng: 100.5422},
+		{ID: "SRT_RW02", NameTH: "บางซ่อน", NameEN: "Bang Son", LineCode: "SRT_LR", Operator: "SRT_RED", Lat: 13.8204, Lng: 100.5318},
+	}
+	edges := []transit.Edge{
+		{From: "BTS_CEN", To: "BTS_E4", TravelMinutes: 6, IsTransfer: false},
+		{From: "BTS_E4", To: "BTS_CEN", TravelMinutes: 6, IsTransfer: false},
+		{From: "BTS_CEN", To: "BTS_S1", TravelMinutes: 2, IsTransfer: false},
+		{From: "BTS_S1", To: "BTS_CEN", TravelMinutes: 2, IsTransfer: false},
+		{From: "SRT_RN01", To: "SRT_RW02", TravelMinutes: 4, IsTransfer: false},
+		{From: "SRT_RW02", To: "SRT_RN01", TravelMinutes: 4, IsTransfer: false},
+	}
+	graph := transit.NewGraph(stations, edges, nil)
+	svc := commute.NewService(nil, graph, nil)
+	router := NewRouter(nil, nil, svc, "*")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/transit/network", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Stations []transit.Station     `json:"stations"`
+		Edges    []transit.NetworkEdge `json:"edges"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal transit network: %v", err)
+	}
+	if len(body.Stations) != 6 {
+		t.Fatalf("expected 6 stations, got %d", len(body.Stations))
+	}
+	if len(body.Edges) != 3 {
+		t.Fatalf("expected 3 deduplicated undirected edges, got %d", len(body.Edges))
+	}
+
+	lineByPair := map[string]string{}
+	for _, e := range body.Edges {
+		a, b := e.From, e.To
+		if a > b {
+			a, b = b, a
+		}
+		lineByPair[a+"|"+b] = e.LineCode
+	}
+	if got := lineByPair["BTS_CEN|BTS_S1"]; got != "BTS_SIL" {
+		t.Errorf("expected BTS_CEN|BTS_S1 to resolve to BTS_SIL, got %q", got)
+	}
+	if got := lineByPair["SRT_RN01|SRT_RW02"]; got != "SRT_LR" {
+		t.Errorf("expected SRT_RN01|SRT_RW02 to resolve to SRT_LR, got %q", got)
 	}
 }

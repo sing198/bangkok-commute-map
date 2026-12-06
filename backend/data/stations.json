@@ -549,7 +549,7 @@
     "lat": 13.577864,
     "lng": 100.605488,
     "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/bts-สายลวด--2",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/bts-สายลวด"
   },
   {
     "id": "BTS_E23",
@@ -740,8 +740,8 @@
     "is_extension": false,
     "lat": 13.726462,
     "lng": 100.509052,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าเจริญนคร",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าเจริญนคร"
   },
   {
     "id": "BTS_G3",
@@ -752,8 +752,8 @@
     "is_extension": false,
     "lat": 13.730325,
     "lng": 100.507728,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าคลองสาน",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าคลองสาน"
   },
   {
     "id": "MRT_BL01",
@@ -1149,7 +1149,7 @@
     "lat": 13.72461,
     "lng": 100.465086,
     "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/mrt-บางไผ่",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/mrt-บางไผ่"
   },
   {
     "id": "MRT_BL34",
@@ -1520,8 +1520,8 @@
     "is_extension": false,
     "lat": 13.736148,
     "lng": 100.641138,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/แอร์พอร์ต-ลิงค์-หัวหมาก",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/mrt-หัวหมาก--3d1e0516"
   },
   {
     "id": "MRT_YL12",
@@ -1568,8 +1568,8 @@
     "is_extension": false,
     "lat": 13.690864,
     "lng": 100.647103,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/mrt-สวนหลวง-ร-9",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/mrt-สวนหลวง-ร-9"
   },
   {
     "id": "MRT_YL16",
@@ -1664,7 +1664,7 @@
     "is_extension": false,
     "lat": 13.645044,
     "lng": 100.596616,
-    "portal_condo_url": "",
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/bts-สำโรง",
     "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/mrt-สำโรง"
   },
   {
@@ -1688,8 +1688,8 @@
     "is_extension": false,
     "lat": 13.86264,
     "lng": 100.520642,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าแคราย",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าแคราย"
   },
   {
     "id": "MRT_PK03",
@@ -1700,8 +1700,8 @@
     "is_extension": false,
     "lat": 13.8741,
     "lng": 100.516307,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าสนามบินน้ำ--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าสนามบินน้ำ--2"
   },
   {
     "id": "MRT_PK04",
@@ -1712,8 +1712,8 @@
     "is_extension": false,
     "lat": 13.889258,
     "lng": 100.510563,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าสามัคคี--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าสามัคคี--2"
   },
   {
     "id": "MRT_PK05",
@@ -1724,8 +1724,8 @@
     "is_extension": false,
     "lat": 13.898537,
     "lng": 100.507079,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้ากรมชลประทาน",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้ากรมชลประทาน"
   },
   {
     "id": "MRT_PK06",
@@ -1736,8 +1736,8 @@
     "is_extension": false,
     "lat": 13.906148,
     "lng": 100.5054,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าแยกปากเกร็ด--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าแยกปากเกร็ด--2"
   },
   {
     "id": "MRT_PK07",
@@ -1748,8 +1748,8 @@
     "is_extension": false,
     "lat": 13.906477,
     "lng": 100.515558,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าเลี่ยงเมืองปากเกร็ด--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าเลี่ยงเมืองปากเกร็ด--2"
   },
   {
     "id": "MRT_PK08",
@@ -1760,8 +1760,8 @@
     "is_extension": false,
     "lat": 13.904138,
     "lng": 100.529267,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าแจ้งวัฒนะ-ปากเกร็ด-28--3",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าแจ้งวัฒนะ-ปากเกร็ด-28--3"
   },
   {
     "id": "MRT_PK09",
@@ -1772,8 +1772,8 @@
     "is_extension": false,
     "lat": 13.900635,
     "lng": 100.540031,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าศรีรัช--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าศรีรัช--2"
   },
   {
     "id": "MRT_PK10",
@@ -1784,8 +1784,8 @@
     "is_extension": false,
     "lat": 13.897398,
     "lng": 100.548436,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าเมืองทองธานี--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าเมืองทองธานี--2"
   },
   {
     "id": "MRT_PK11",
@@ -1796,8 +1796,8 @@
     "is_extension": false,
     "lat": 13.893283,
     "lng": 100.560143,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าแจ้งวัฒนะ-14--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าแจ้งวัฒนะ-14--2"
   },
   {
     "id": "MRT_PK12",
@@ -1809,7 +1809,7 @@
     "lat": 13.890753,
     "lng": 100.567342,
     "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าศูนย์ราชการฯ"
   },
   {
     "id": "MRT_PK13",
@@ -1820,8 +1820,8 @@
     "is_extension": false,
     "lat": 13.887563,
     "lng": 100.575709,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าทีโอที",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีโทรคมนาคมแห่งชาติ"
   },
   {
     "id": "MRT_PK14",
@@ -1832,8 +1832,8 @@
     "is_extension": false,
     "lat": 13.884049,
     "lng": 100.582681,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าหลักสี่",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าหลักสี่"
   },
   {
     "id": "MRT_PK15",
@@ -1844,8 +1844,8 @@
     "is_extension": false,
     "lat": 13.879928,
     "lng": 100.589283,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าราชภัฏพระนคร--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าราชภัฏพระนคร--2"
   },
   {
     "id": "MRT_PK16",
@@ -1856,8 +1856,8 @@
     "is_extension": false,
     "lat": 13.874461,
     "lng": 100.597268,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/bts-วัดพระศรีมหาธาตุ",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/bts-วัดพระศรีมหาธาตุ"
   },
   {
     "id": "MRT_PK17",
@@ -1868,8 +1868,8 @@
     "is_extension": false,
     "lat": 13.870939,
     "lng": 100.602604,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้ารามอินทรา-กม-3--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้ารามอินทรา-กม-3--2"
   },
   {
     "id": "MRT_PK18",
@@ -1880,8 +1880,8 @@
     "is_extension": false,
     "lat": 13.862778,
     "lng": 100.617802,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าลาดปลาเค้า--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าลาดปลาเค้า--2"
   },
   {
     "id": "MRT_PK19",
@@ -1892,8 +1892,8 @@
     "is_extension": false,
     "lat": 13.858291,
     "lng": 100.626119,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้ารามอินทรา-กม-4--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้ารามอินทรา-กม-4--2"
   },
   {
     "id": "MRT_PK20",
@@ -1904,8 +1904,8 @@
     "is_extension": false,
     "lat": 13.855001,
     "lng": 100.632213,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้ามัยลาภ",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้ามัยลาภ"
   },
   {
     "id": "MRT_PK21",
@@ -1916,8 +1916,8 @@
     "is_extension": false,
     "lat": 13.84925,
     "lng": 100.642869,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าวัชรพล",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าวัชรพล"
   },
   {
     "id": "MRT_PK22",
@@ -1928,8 +1928,8 @@
     "is_extension": false,
     "lat": 13.845243,
     "lng": 100.650234,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้ารามอินทรา-กม-6--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้ารามอินทรา-กม-6--2"
   },
   {
     "id": "MRT_PK23",
@@ -1940,8 +1940,8 @@
     "is_extension": false,
     "lat": 13.840609,
     "lng": 100.658781,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าคู้บอน",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าคู้บอน"
   },
   {
     "id": "MRT_PK24",
@@ -1953,7 +1953,7 @@
     "lat": 13.833766,
     "lng": 100.667563,
     "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรามอินทรา-กม-9"
   },
   {
     "id": "MRT_PK25",
@@ -1964,8 +1964,8 @@
     "is_extension": false,
     "lat": 13.82444,
     "lng": 100.677195,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/แฟชั่นไอส์แลนด์",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าวงแหวนรามอินทรา"
   },
   {
     "id": "MRT_PK26",
@@ -1976,8 +1976,8 @@
     "is_extension": false,
     "lat": 13.81652,
     "lng": 100.685641,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้านพรัตน์--2",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้านพรัตน์--2"
   },
   {
     "id": "MRT_PK27",
@@ -1988,8 +1988,8 @@
     "is_extension": false,
     "lat": 13.812702,
     "lng": 100.702928,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าบางชัน",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าบางชัน"
   },
   {
     "id": "MRT_PK28",
@@ -2000,8 +2000,8 @@
     "is_extension": false,
     "lat": 13.812678,
     "lng": 100.712628,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าเศรษฐบุตรบำเพ็ญ",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าเศรษฐบุตรบำเพ็ญ"
   },
   {
     "id": "MRT_PK29",
@@ -2012,8 +2012,8 @@
     "is_extension": false,
     "lat": 13.812493,
     "lng": 100.725833,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าตลาดมีนบุรี",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าตลาดมีนบุรี"
   },
   {
     "id": "MRT_PK30",
@@ -2036,8 +2036,8 @@
     "is_extension": false,
     "lat": 13.910445,
     "lng": 100.544248,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/เมืองทองธานี",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/เมืองทองธานี"
   },
   {
     "id": "MRT_MT02",
@@ -2048,8 +2048,8 @@
     "is_extension": false,
     "lat": 13.918379,
     "lng": 100.545652,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/เมืองทองธานี",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/เมืองทองธานี"
   },
   {
     "id": "ARL_A8",
@@ -2073,7 +2073,7 @@
     "lat": 13.755068,
     "lng": 100.542324,
     "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/แอร์พอร์ต-ลิงค์-ราชปรารภ",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/แอร์พอร์ต-ลิงค์-ราชปรารภ"
   },
   {
     "id": "ARL_A6",
@@ -2097,7 +2097,7 @@
     "lat": 13.742973,
     "lng": 100.600618,
     "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/แอร์พอร์ต-ลิงค์-รามคำแหง--2",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/แอร์พอร์ต-ลิงค์-รามคำแหง--2"
   },
   {
     "id": "ARL_A4",
@@ -2109,7 +2109,7 @@
     "lat": 13.73806,
     "lng": 100.645878,
     "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/แอร์พอร์ต-ลิงค์-หัวหมาก",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/แอร์พอร์ต-ลิงค์-หัวหมาก"
   },
   {
     "id": "ARL_A3",
@@ -2121,7 +2121,7 @@
     "lat": 13.732915,
     "lng": 100.690819,
     "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/แอร์พอร์ต-ลิงค์-บ้านทับช้าง",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/แอร์พอร์ต-ลิงค์-บ้านทับช้าง"
   },
   {
     "id": "ARL_A2",
@@ -2133,7 +2133,7 @@
     "lat": 13.727708,
     "lng": 100.74932,
     "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/แอร์พอร์ต-ลิงค์-ลาดกระบัง",
-    "portal_apt_url": ""
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/แอร์พอร์ต-ลิงค์-ลาดกระบัง"
   },
   {
     "id": "ARL_A1",
@@ -2156,8 +2156,8 @@
     "is_extension": false,
     "lat": 13.804043,
     "lng": 100.541316,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/mrt-บางซื่อ",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีกลางบางซื่อ"
   },
   {
     "id": "SRT_RN02",
@@ -2168,8 +2168,8 @@
     "is_extension": false,
     "lat": 13.826645,
     "lng": 100.549424,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าจตุจักร",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าจตุจักร"
   },
   {
     "id": "SRT_RN03",
@@ -2180,8 +2180,8 @@
     "is_extension": false,
     "lat": 13.841626,
     "lng": 100.557449,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าวัดเสมียนนารี",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าวัดเสมียนนารี"
   },
   {
     "id": "SRT_RN04",
@@ -2192,8 +2192,8 @@
     "is_extension": false,
     "lat": 13.849392,
     "lng": 100.561619,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าบางเขน",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าบางเขน"
   },
   {
     "id": "SRT_RN05",
@@ -2204,8 +2204,8 @@
     "is_extension": false,
     "lat": 13.860232,
     "lng": 100.567479,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าทุ่งสองห้อง",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าทุ่งสองห้อง"
   },
   {
     "id": "SRT_RN06",
@@ -2216,8 +2216,8 @@
     "is_extension": false,
     "lat": 13.886341,
     "lng": 100.581886,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าหลักสี่",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าหลักสี่"
   },
   {
     "id": "SRT_RN07",
@@ -2228,8 +2228,8 @@
     "is_extension": false,
     "lat": 13.898683,
     "lng": 100.588823,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าการเคหะ",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าการเคหะ"
   },
   {
     "id": "SRT_RN08",
@@ -2240,8 +2240,8 @@
     "is_extension": false,
     "lat": 13.914751,
     "lng": 100.597757,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าดอนเมือง",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าดอนเมือง"
   },
   {
     "id": "SRT_RN09",
@@ -2252,8 +2252,8 @@
     "is_extension": false,
     "lat": 13.965721,
     "lng": 100.605355,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าหลักหก",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าหลักหก"
   },
   {
     "id": "SRT_RN10",
@@ -2264,8 +2264,8 @@
     "is_extension": false,
     "lat": 13.990543,
     "lng": 100.60214,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้ารังสิต",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้ารังสิต"
   },
   {
     "id": "SRT_RW02",
@@ -2276,8 +2276,8 @@
     "is_extension": false,
     "lat": 13.822113,
     "lng": 100.534211,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าบางซ่อน",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าบางซ่อน"
   },
   {
     "id": "SRT_RW05",
@@ -2288,8 +2288,8 @@
     "is_extension": false,
     "lat": 13.792139,
     "lng": 100.477464,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าบางบำหรุ",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าบางบำหรุ"
   },
   {
     "id": "SRT_RW06",
@@ -2300,7 +2300,7 @@
     "is_extension": false,
     "lat": 13.789258,
     "lng": 100.440071,
-    "portal_condo_url": "",
-    "portal_apt_url": ""
+    "portal_condo_url": "https://propertyhub.in.th/เช่าคอนโด/สถานีรถไฟฟ้าตลิ่งชัน",
+    "portal_apt_url": "https://www.renthub.in.th/อพาร์ทเม้นท์-ห้องพัก-หอพัก/สถานีรถไฟฟ้าตลิ่งชัน"
   }
 ]

@@ -22,6 +22,16 @@ type Edge struct {
 	IsTransfer    bool   `json:"is_transfer"`
 }
 
+// NetworkEdge represents a deduplicated undirected rail segment or transfer connector
+// annotated with its canonical transit line_code for frontend map rendering.
+type NetworkEdge struct {
+	From          string `json:"from"`
+	To            string `json:"to"`
+	LineCode      string `json:"line_code,omitempty"`
+	TravelMinutes int    `json:"travel_minutes"`
+	IsTransfer    bool   `json:"is_transfer"`
+}
+
 // FareRule defines the fare in THB for a given operator and hop count.
 type FareRule struct {
 	Operator string `json:"operator"`

@@ -2,12 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, ExternalLink, Link2, MapPin, ShieldCheck, X } from 'lucide-react';
 import { fetchPriceReports, submitPriceReport } from '../api/client';
 import {
-  OPERATOR_LABEL,
   type ListPriceReportsResponse,
   type ListingResult,
   type RoomType,
 } from '../types/commute';
 import { buildGoogleMapsUrl, getRealPriceLinks } from '../utils/externalLinks';
+import { getLineMeta, getStationShortCode } from '../utils/transitLines';
 
 interface PriceReportModalProps {
   listing: ListingResult | null;
@@ -86,7 +86,8 @@ export function PriceReportModal({
 
   if (!listing) return null;
 
-  const opLabel = OPERATOR_LABEL[listing.origin_station.operator] || listing.origin_station.operator;
+  const lineMeta = getLineMeta(listing.origin_station.line_code);
+  const stCode = getStationShortCode(listing.origin_station.id);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -150,8 +151,19 @@ export function PriceReportModal({
             <h2 className="mt-1 truncate text-base font-bold text-slate-900">
               {listing.title_th}
             </h2>
-            <p className="text-xs text-slate-500">
-              {opLabel} {listing.origin_station.name_th} • ถนน {listing.home_access.distance_m} ม.
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+              <span
+                className="inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                style={{
+                  backgroundColor: lineMeta.color,
+                  color: lineMeta.textOnColor,
+                }}
+              >
+                {stCode}
+              </span>
+              <span>
+                {listing.origin_station.name_th} • ถนน {listing.home_access.distance_m} ม.
+              </span>
             </p>
           </div>
           <button

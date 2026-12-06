@@ -17,6 +17,7 @@ import {
   type ListingResult,
 } from '../types/commute';
 import { buildGoogleMapsUrl, getRealPriceLinks } from '../utils/externalLinks';
+import { getLineMeta, getStationShortCode } from '../utils/transitLines';
 
 interface CompareModalProps {
   open: boolean;
@@ -100,6 +101,43 @@ export function CompareModal({
   const hasTrueCostDiff = allHaveRent && maxTrueSavings > 0;
   const hasCommuteCostDiff = !allHaveRent && maxCommuteSavings > 0;
   const hasTimeDiff = Boolean(data && data.summary.max_monthly_hours_saved > 0);
+
+  const getSuggestedRent = (item: ListingResult): number => {
+    if (item.price_status === 'verified' && item.monthly_rent_thb > 0) {
+      return item.monthly_rent_thb;
+    }
+    if (
+      (item.price_tier === 'portal_building' ||
+        item.price_tier === 'market_har' ||
+        item.price_tier === 'market_kaggle') &&
+      (item.estimated_rent_thb ?? 0) > 0
+    ) {
+      return item.estimated_rent_thb ?? 0;
+    }
+    if (item.station_rent_benchmark && item.station_rent_benchmark.median_monthly_thb > 0) {
+      return item.station_rent_benchmark.median_monthly_thb;
+    }
+    return 0;
+  };
+
+  const canAutoFillAny =
+    !allHaveRent &&
+    computed.some((c) => !c.hasRent && getSuggestedRent(c.item) > 0);
+
+  const handleAutoFillAllMarketRents = () => {
+    setCustomRents((prev) => {
+      const next = { ...prev };
+      for (const c of computed) {
+        if (!c.hasRent) {
+          const suggested = getSuggestedRent(c.item);
+          if (suggested > 0) {
+            next[c.item.id] = String(suggested);
+          }
+        }
+      }
+      return next;
+    });
+  };
 
   return (
     <div
@@ -211,6 +249,16 @@ export function CompareModal({
                     </p>
                   </div>
                 </div>
+                {canAutoFillAny && (
+                  <button
+                    type="button"
+                    onClick={handleAutoFillAllMarketRents}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-teal-700"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    เติมราคาตลาดจริงทั้งหมด
+                  </button>
+                )}
               </div>
 
               {/* Side-by-Side Cards */}
@@ -276,11 +324,35 @@ export function CompareModal({
                       </div>
 
                       <h3 className="text-base font-bold text-slate-900">{item.title_th}</h3>
-                      <p className="text-xs text-slate-500">
-                        {isDirect
-                          ? `ใกล้จุดทำงาน (~${item.home_access.distance_m} ม.)`
-                          : `${OPERATOR_LABEL[item.origin_station.operator] || item.origin_station.operator} ${item.origin_station.name_th}`}
-                      </p>
+                      <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                        {isDirect ? (
+                          <span>ใกล้จุดทำงาน (~{item.home_access.distance_m} ม.)</span>
+                        ) : (
+                          (() => {
+                            const lineMeta = getLineMeta(item.origin_station.line_code);
+                            const stCode = getStationShortCode(item.origin_station.id);
+                            return (
+                              <>
+                                <span
+                                  className="inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                                  style={{
+                                    backgroundColor: lineMeta.color,
+                                    color: lineMeta.textOnColor,
+                                  }}
+                                >
+                                  {stCode}
+                                </span>
+                                <span className="truncate font-medium text-slate-700">
+                                  {item.origin_station.name_th}
+                                </span>
+                                <span className="truncate text-[11px] text-slate-400">
+                                  ({lineMeta.shortLabelTH})
+                                </span>
+                              </>
+                            );
+                          })()
+                        )}
+                      </div>
 
                       {/* 1-Click Direct Rental Page Links */}
                       {(() => {

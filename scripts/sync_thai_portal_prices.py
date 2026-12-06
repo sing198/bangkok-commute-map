@@ -376,23 +376,28 @@ def main() -> int:
 
     # ------------------------------------------------------------------
     # Phase 2: Station portal pages (Condos via PropertyHub, Apartments via RentHub)
+    # Deduplicate shared interchange portal URLs so each URL is fetched once.
     # ------------------------------------------------------------------
-    station_jobs: list[tuple[str, str, str]] = []
+    unique_station_jobs: dict[tuple[str, str], list[str]] = defaultdict(list)
     for s in stations:
         sid = s["id"]
         if s.get("portal_condo_url"):
-            station_jobs.append((sid, "condo", s["portal_condo_url"]))
+            unique_station_jobs[("condo", s["portal_condo_url"])].append(sid)
         if s.get("portal_apt_url"):
-            station_jobs.append((sid, "apartment", s["portal_apt_url"]))
+            unique_station_jobs[("apartment", s["portal_apt_url"])].append(sid)
 
-    print(f"Phase 2: Fetching {len(station_jobs)} station portal pages (condo + apartment)...")
+    station_jobs: list[tuple[list[str], str, str]] = [
+        (sids, kind, url) for (kind, url), sids in unique_station_jobs.items()
+    ]
+
+    print(f"Phase 2: Fetching {len(station_jobs)} unique station portal pages (condo + apartment)...")
     t1 = time.time()
 
-    def process_station_page(job: tuple[str, str, str]) -> tuple[str, str, dict[str, Any] | None, list[Any]]:
-        sid, kind, url = job
+    def process_station_page(job: tuple[list[str], str, str]) -> tuple[list[str], str, dict[str, Any] | None, list[Any]]:
+        sids, kind, url = job
         pp = fetcher.fetch_next_data(url)
         if not pp:
-            return sid, kind, None, []
+            return sids, kind, None, []
 
         if kind == "apartment":
             items = pp.get("listings") or []
@@ -414,12 +419,12 @@ def main() -> int:
                         "max": mx,
                     })
             if len(mids) < 2:
-                return sid, kind, None, harvested
+                return sids, kind, None, harvested
             mids.sort()
             med = round_to_100(percentile(mids, 50))
             p25 = min(med, round_to_100(percentile(mids, 25)))
             p75 = max(med, round_to_100(percentile(mids, 75)))
-            return sid, kind, {
+            return sids, kind, {
                 "p25_monthly_thb": p25,
                 "median_monthly_thb": med,
                 "p75_monthly_thb": p75,
@@ -453,8 +458,8 @@ def main() -> int:
                 })
         stats = summarize_condo_prices(prices)
         if not stats or stats["sample_count"] < 2:
-            return sid, kind, None, proj_harvest
-        return sid, kind, {
+            return sids, kind, None, proj_harvest
+        return sids, kind, {
             "p25_monthly_thb": stats["min_rent_thb"],
             "median_monthly_thb": stats["median_rent_thb"],
             "p75_monthly_thb": stats["max_rent_thb"],
@@ -465,18 +470,19 @@ def main() -> int:
         }, proj_harvest
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for sid, kind, summary, harvested in pool.map(process_station_page, station_jobs):
-            if summary:
-                stations_out.setdefault(sid, {})[kind] = summary
-            if kind == "apartment" and harvested:
-                rh_by_station[sid].extend(harvested)
-            elif kind == "condo" and harvested:
-                for ph in harvested:
-                    slug = ph["slug"]
-                    bucket = ph_projects_by_station[sid].setdefault(
-                        slug, {"slug": slug, "name": ph["name"], "name_en": ph["name_en"], "prices": []}
-                    )
-                    bucket["prices"].append(ph["price"])
+        for sids, kind, summary, harvested in pool.map(process_station_page, station_jobs):
+            for sid in sids:
+                if summary:
+                    stations_out.setdefault(sid, {})[kind] = summary
+                if kind == "apartment" and harvested:
+                    rh_by_station[sid].extend(harvested)
+                elif kind == "condo" and harvested:
+                    for ph in harvested:
+                        slug = ph["slug"]
+                        bucket = ph_projects_by_station[sid].setdefault(
+                            slug, {"slug": slug, "name": ph["name"], "name_en": ph["name_en"], "prices": []}
+                        )
+                        bucket["prices"].append(ph["price"])
 
     condo_st_count = sum(1 for v in stations_out.values() if "condo" in v)
     apt_st_count = sum(1 for v in stations_out.values() if "apartment" in v)

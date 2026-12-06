@@ -9,6 +9,7 @@ import type {
   SubmitPriceReportRequest,
   SubmitPriceReportResponse,
   TelemetryInfo,
+  TransitNetworkResponse,
 } from '../types/commute';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
@@ -20,6 +21,14 @@ export async function fetchPresets(): Promise<OfficePreset[]> {
   }
   const data = (await res.json()) as { presets: OfficePreset[] };
   return data.presets;
+}
+
+export async function fetchTransitNetwork(): Promise<TransitNetworkResponse> {
+  const res = await fetch(`${API_BASE}/api/transit/network`);
+  if (!res.ok) {
+    throw new Error(`Failed to load transit network (${res.status})`);
+  }
+  return (await res.json()) as TransitNetworkResponse;
 }
 
 export async function searchCommute(
@@ -36,7 +45,7 @@ export async function searchCommute(
     workdays: String(filters.workdays),
     walk_max_m: String(filters.walkMaxM),
     sort,
-    limit: '500',
+    limit: '1200',
   });
 
   const res = await fetch(`${API_BASE}/api/commute/search?${qs.toString()}`);

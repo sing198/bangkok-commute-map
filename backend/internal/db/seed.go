@@ -18,21 +18,95 @@ type edgeInput struct {
 	IsTransfer    bool   `json:"is_transfer"`
 }
 
-// EnsureSeeded checks whether the database already has the full Bangkok rail network,
-// precomputed OSRM walking distances, and verified building/station portal URLs; if not,
+type stationMetaCheck struct {
+	PortalCondoURL string `json:"portal_condo_url"`
+	PortalAptURL   string `json:"portal_apt_url"`
+}
+
+type listingMetaCheck struct {
+	ListingURL string `json:"listing_url"`
+}
+
+type expectedDatasetCounts struct {
+	stations    int
+	listings    int
+	access      int
+	listingURLs int
+	stationURLs int
+}
+
+func countEmbeddedDataset(stationsJSON, listingsJSON, accessJSON []byte) (expectedDatasetCounts, error) {
+	var st []stationMetaCheck
+	if err := json.Unmarshal(stationsJSON, &st); err != nil {
+		return expectedDatasetCounts{}, fmt.Errorf("parse stations.json for counts: %w", err)
+	}
+	var ls []listingMetaCheck
+	if err := json.Unmarshal(listingsJSON, &ls); err != nil {
+		return expectedDatasetCounts{}, fmt.Errorf("parse listings.json for counts: %w", err)
+	}
+	var ac []json.RawMessage
+	if err := json.Unmarshal(accessJSON, &ac); err != nil {
+		return expectedDatasetCounts{}, fmt.Errorf("parse listing_station_access.json for counts: %w", err)
+	}
+	out := expectedDatasetCounts{
+		stations: len(st),
+		listings: len(ls),
+		access:   len(ac),
+	}
+	for _, s := range st {
+		if s.PortalCondoURL != "" || s.PortalAptURL != "" {
+			out.stationURLs++
+		}
+	}
+	for _, l := range ls {
+		if l.ListingURL != "" {
+			out.listingURLs++
+		}
+	}
+	return out, nil
+}
+
+// EnsureSeeded checks whether the database already matches the embedded Bangkok rail network,
+// residential buildings, precomputed OSRM walking distances, and verified portal URLs; if not,
 // it applies the embedded dataset idempotently inside a single advisory-locked transaction.
 func EnsureSeeded(ctx context.Context, pool *pgxpool.Pool, dataFS fs.FS) (bool, error) {
-	var stationCount, accessCount, listingURLCount, stationURLCount int
+	stationsJSON, err := fs.ReadFile(dataFS, "stations.json")
+	if err != nil {
+		return false, fmt.Errorf("read stations.json: %w", err)
+	}
+	listingsJSON, err := fs.ReadFile(dataFS, "listings.json")
+	if err != nil {
+		return false, fmt.Errorf("read listings.json: %w", err)
+	}
+	accessJSON, err := fs.ReadFile(dataFS, "listing_station_access.json")
+	if err != nil {
+		return false, fmt.Errorf("read listing_station_access.json: %w", err)
+	}
+	expected, err := countEmbeddedDataset(stationsJSON, listingsJSON, accessJSON)
+	if err != nil {
+		return false, err
+	}
+
+	isUpToDate := func(st, ls, ac, lURLs, sURLs int) bool {
+		return st >= expected.stations &&
+			ls >= expected.listings &&
+			ac >= expected.access &&
+			lURLs >= expected.listingURLs &&
+			sURLs >= expected.stationURLs
+	}
+
+	var stationCount, listingCount, accessCount, listingURLCount, stationURLCount int
 	if err := pool.QueryRow(ctx, `
 		SELECT
 			(SELECT COUNT(*)::int FROM stations),
+			(SELECT COUNT(*)::int FROM listings),
 			(SELECT COUNT(*)::int FROM listing_station_access),
 			(SELECT COUNT(*)::int FROM listings WHERE listing_url <> ''),
 			(SELECT COUNT(*)::int FROM stations WHERE portal_condo_url <> '' OR portal_apt_url <> '')
-	`).Scan(&stationCount, &accessCount, &listingURLCount, &stationURLCount); err != nil {
+	`).Scan(&stationCount, &listingCount, &accessCount, &listingURLCount, &stationURLCount); err != nil {
 		return false, fmt.Errorf("check seed status: %w", err)
 	}
-	if stationCount >= 190 && accessCount >= 4000 && listingURLCount >= 100 && stationURLCount >= 50 {
+	if isUpToDate(stationCount, listingCount, accessCount, listingURLCount, stationURLCount) {
 		return false, nil
 	}
 
@@ -51,20 +125,17 @@ func EnsureSeeded(ctx context.Context, pool *pgxpool.Pool, dataFS fs.FS) (bool, 
 	if err := tx.QueryRow(ctx, `
 		SELECT
 			(SELECT COUNT(*)::int FROM stations),
+			(SELECT COUNT(*)::int FROM listings),
 			(SELECT COUNT(*)::int FROM listing_station_access),
 			(SELECT COUNT(*)::int FROM listings WHERE listing_url <> ''),
 			(SELECT COUNT(*)::int FROM stations WHERE portal_condo_url <> '' OR portal_apt_url <> '')
-	`).Scan(&stationCount, &accessCount, &listingURLCount, &stationURLCount); err != nil {
+	`).Scan(&stationCount, &listingCount, &accessCount, &listingURLCount, &stationURLCount); err != nil {
 		return false, fmt.Errorf("recheck seed status: %w", err)
 	}
-	if stationCount >= 190 && accessCount >= 4000 && listingURLCount >= 100 && stationURLCount >= 50 {
+	if isUpToDate(stationCount, listingCount, accessCount, listingURLCount, stationURLCount) {
 		return false, nil
 	}
 
-	stationsJSON, err := fs.ReadFile(dataFS, "stations.json")
-	if err != nil {
-		return false, fmt.Errorf("read stations.json: %w", err)
-	}
 	edgesRaw, err := fs.ReadFile(dataFS, "edges.json")
 	if err != nil {
 		return false, fmt.Errorf("read edges.json: %w", err)
@@ -72,14 +143,6 @@ func EnsureSeeded(ctx context.Context, pool *pgxpool.Pool, dataFS fs.FS) (bool, 
 	faresJSON, err := fs.ReadFile(dataFS, "fare_rules.json")
 	if err != nil {
 		return false, fmt.Errorf("read fare_rules.json: %w", err)
-	}
-	listingsJSON, err := fs.ReadFile(dataFS, "listings.json")
-	if err != nil {
-		return false, fmt.Errorf("read listings.json: %w", err)
-	}
-	accessJSON, err := fs.ReadFile(dataFS, "listing_station_access.json")
-	if err != nil {
-		return false, fmt.Errorf("read listing_station_access.json: %w", err)
 	}
 
 	// Expand undirected edges into directed pairs

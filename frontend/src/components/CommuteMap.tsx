@@ -1,17 +1,55 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import {
+  ChevronDown,
+  ChevronUp,
+  Filter,
+  Layers,
+  Loader2,
+  LocateFixed,
+  Minus,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import {
   OPERATOR_LABEL,
   type ListingResult,
+  type NetworkEdge,
   type OfficePoint,
   type ReachableStation,
+  type Station,
   type ZoneColor,
 } from '../types/commute';
+import {
+  TRANSIT_LINES,
+  getLineMeta,
+  getStationShortCode,
+  normalizeLineKey,
+  resolveRouteSegmentLineKey,
+  type TransitLineKey,
+} from '../utils/transitLines';
+import { TransitLineInfoCard } from './TransitLineInfoCard';
 
 interface CommuteMapProps {
   office: OfficePoint;
   onMoveOffice: (next: OfficePoint) => void;
+  onLocateUser: (next: OfficePoint) => void;
+  onSelectStation: (station: Station) => void;
+  allStations: Station[];
+  networkEdges: NetworkEdge[];
+  highlightedLines: TransitLineKey[];
+  inspectedLine: TransitLineKey | null;
+  lineFitTick: number;
+  onToggleHighlightLine: (lineKey: TransitLineKey) => void;
+  onInspectLine: (lineKey: TransitLineKey) => void;
+  onCloseInspectedLine: () => void;
+  onClearHighlightedLines: () => void;
+  filterByHighlightedLines: boolean;
+  onToggleFilterByHighlightedLines: () => void;
+  selectedStationId: string | null;
   reachableStations: ReachableStation[];
+  allSearchListings: ListingResult[];
   listings: ListingResult[];
   selectedListingId: string | null;
   onSelectListing: (listing: ListingResult) => void;
@@ -28,7 +66,22 @@ const ZONE_HEX: Record<ZoneColor, string> = {
 export function CommuteMap({
   office,
   onMoveOffice,
+  onLocateUser,
+  onSelectStation,
+  allStations,
+  networkEdges,
+  highlightedLines,
+  inspectedLine,
+  lineFitTick,
+  onToggleHighlightLine,
+  onInspectLine,
+  onCloseInspectedLine,
+  onClearHighlightedLines,
+  filterByHighlightedLines,
+  onToggleFilterByHighlightedLines,
+  selectedStationId,
   reachableStations,
+  allSearchListings,
   listings,
   selectedListingId,
   onSelectListing,
@@ -39,13 +92,60 @@ export function CommuteMap({
   const canvasRendererRef = useRef<L.Canvas | null>(null);
   const officeMarkerRef = useRef<L.Marker | null>(null);
   const zonesLayerRef = useRef<L.LayerGroup | null>(null);
+  const linesLayerRef = useRef<L.LayerGroup | null>(null);
   const listingsLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
+  const userLocationLayerRef = useRef<L.LayerGroup | null>(null);
+  const linePinLayerRef = useRef<L.LayerGroup | null>(null);
   const onMoveOfficeRef = useRef(onMoveOffice);
+  const onSelectStationRef = useRef(onSelectStation);
+  const onInspectLineRef = useRef(onInspectLine);
+  const skipNextPanRef = useRef(false);
+  const [barExpanded, setBarExpanded] = useState(true);
+  const [clickedLinePin, setClickedLinePin] = useState<{
+    lineKey: TransitLineKey;
+    lat: number;
+    lng: number;
+  } | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [userLocation, setUserLocation] = useState<{
+    lat: number;
+    lng: number;
+    accuracy: number;
+  } | null>(null);
+  const [geoMessage, setGeoMessage] = useState<{
+    tone: 'error' | 'info';
+    text: string;
+  } | null>(null);
 
   onMoveOfficeRef.current = onMoveOffice;
+  onSelectStationRef.current = onSelectStation;
+  onInspectLineRef.current = onInspectLine;
 
-  // Initialize Leaflet map once with high-performance Canvas renderer for 1,000+ markers
+  const stationsById = useMemo(() => {
+    const map = new Map<string, Station>();
+    for (const st of allStations) {
+      map.set(st.id, st);
+    }
+    for (const rs of reachableStations) {
+      if (!map.has(rs.station.id)) {
+        map.set(rs.station.id, rs.station);
+      }
+    }
+    return map;
+  }, [allStations, reachableStations]);
+
+  const reachableById = useMemo(() => {
+    const map = new Map<string, ReachableStation>();
+    for (const rs of reachableStations) {
+      map.set(rs.station.id, rs);
+    }
+    return map;
+  }, [reachableStations]);
+
+  const highlightedSet = useMemo(() => new Set<TransitLineKey>(highlightedLines), [highlightedLines]);
+
+  // Initialize Leaflet map once with high-performance Canvas renderer for 2,000+ markers
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -59,16 +159,19 @@ export function CommuteMap({
       preferCanvas: true,
     });
 
-    L.control.zoom({ position: 'topright' }).addTo(map);
-
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+      subdomains: 'abcd',
+      maxZoom: 20,
     }).addTo(map);
 
+    // Layer order: travel zones (bottom) -> rail lines -> active route -> listing pins -> user GPS dot
     zonesLayerRef.current = L.layerGroup().addTo(map);
+    linesLayerRef.current = L.layerGroup().addTo(map);
     routeLayerRef.current = L.layerGroup().addTo(map);
     listingsLayerRef.current = L.layerGroup().addTo(map);
+    userLocationLayerRef.current = L.layerGroup().addTo(map);
+    linePinLayerRef.current = L.layerGroup().addTo(map);
 
     const officeIcon = L.divIcon({
       className: '',
@@ -95,7 +198,13 @@ export function CommuteMap({
     officeMarkerRef.current = marker;
     mapRef.current = map;
 
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false });
+    });
+    resizeObserver.observe(containerRef.current);
+
     return () => {
+      resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
       canvasRendererRef.current = null;
@@ -106,8 +215,252 @@ export function CommuteMap({
   useEffect(() => {
     if (!mapRef.current || !officeMarkerRef.current) return;
     officeMarkerRef.current.setLatLng([office.lat, office.lng]);
+    if (skipNextPanRef.current) {
+      skipNextPanRef.current = false;
+      return;
+    }
     mapRef.current.panTo([office.lat, office.lng], { animate: true, duration: 0.4 });
   }, [office.lat, office.lng]);
+
+  // Render full Bangkok rail transit lines with official colors (Red, Green, Gold, Blue, Purple, Yellow, Pink, ARL)
+  useEffect(() => {
+    const layer = linesLayerRef.current;
+    const renderer = canvasRendererRef.current;
+    if (!layer || !renderer) return;
+    layer.clearLayers();
+
+    if (allStations.length === 0 || networkEdges.length === 0) return;
+
+    const hasHighlight = highlightedSet.size > 0;
+    const dimmedEdges: NetworkEdge[] = [];
+    const activeEdges: NetworkEdge[] = [];
+    const transferEdges: NetworkEdge[] = [];
+
+    for (const edge of networkEdges) {
+      if (edge.is_transfer) {
+        transferEdges.push(edge);
+        continue;
+      }
+      const lineKey = normalizeLineKey(edge.line_code);
+      if (!hasHighlight || highlightedSet.has(lineKey)) {
+        activeEdges.push(edge);
+      } else {
+        dimmedEdges.push(edge);
+      }
+    }
+
+    // 1. Draw dimmed (non-highlighted) lines underneath (still clickable via wide invisible hit target!)
+    for (const edge of dimmedEdges) {
+      const a = stationsById.get(edge.from);
+      const b = stationsById.get(edge.to);
+      if (!a || !b) continue;
+      const lineKey = normalizeLineKey(edge.line_code);
+      const meta = getLineMeta(lineKey);
+      const coords: [number, number][] = [
+        [a.lat, a.lng],
+        [b.lat, b.lng],
+      ];
+      L.polyline(coords, {
+        renderer,
+        color: meta.color,
+        weight: 2.25,
+        opacity: 0.2,
+        interactive: false,
+      }).addTo(layer);
+
+      const hitTarget = L.polyline(coords, {
+        renderer,
+        color: meta.color,
+        weight: 14,
+        opacity: 0,
+      });
+      hitTarget.bindTooltip(
+        `<div style="font-size:11px;line-height:1.35"><strong style="color:${meta.color}">${meta.nameTH}</strong><br/><span style="color:#64748b">คลิกเพื่อดูข้อมูลสายนี้</span></div>`,
+        { sticky: true, direction: 'top' }
+      );
+      hitTarget.on('click', (e: L.LeafletMouseEvent) => {
+        L.DomEvent.stopPropagation(e);
+        setClickedLinePin({ lineKey, lat: e.latlng.lat, lng: e.latlng.lng });
+        onInspectLineRef.current(lineKey);
+      });
+      hitTarget.addTo(layer);
+    }
+
+    // 2. Draw interchange transfer connectors
+    for (const edge of transferEdges) {
+      const a = stationsById.get(edge.from);
+      const b = stationsById.get(edge.to);
+      if (!a || !b) continue;
+      const touchesHighlight =
+        !hasHighlight ||
+        highlightedSet.has(normalizeLineKey(a.line_code)) ||
+        highlightedSet.has(normalizeLineKey(b.line_code));
+      L.polyline(
+        [
+          [a.lat, a.lng],
+          [b.lat, b.lng],
+        ],
+        {
+          renderer,
+          color: '#475569',
+          weight: touchesHighlight ? 2.5 : 1.5,
+          dashArray: '3, 4',
+          opacity: touchesHighlight ? 0.65 : 0.15,
+          interactive: false,
+        }
+      ).addTo(layer);
+    }
+
+    // 3. Draw active / highlighted transit lines with crisp white casing + glow
+    for (const edge of activeEdges) {
+      const a = stationsById.get(edge.from);
+      const b = stationsById.get(edge.to);
+      if (!a || !b) continue;
+      const meta = getLineMeta(edge.line_code);
+      const coords: [number, number][] = [
+        [a.lat, a.lng],
+        [b.lat, b.lng],
+      ];
+
+      if (hasHighlight) {
+        // Outer luminous highlight glow for selected transit lines
+        L.polyline(coords, {
+          renderer,
+          color: meta.glowColor,
+          weight: 12,
+          opacity: 0.36,
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(layer);
+
+        // Crisp white inner casing
+        L.polyline(coords, {
+          renderer,
+          color: '#ffffff',
+          weight: 7.5,
+          opacity: 0.95,
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(layer);
+      } else {
+        // Subtle white casing so every colored line stays legible over OSM roads
+        L.polyline(coords, {
+          renderer,
+          color: '#ffffff',
+          weight: 5,
+          opacity: 0.72,
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(layer);
+      }
+
+      L.polyline(coords, {
+        renderer,
+        color: meta.color,
+        weight: hasHighlight ? 5 : 3.2,
+        opacity: hasHighlight ? 1 : 0.85,
+        lineCap: 'round',
+        interactive: false,
+      }).addTo(layer);
+
+      const lineKey = normalizeLineKey(edge.line_code);
+      const hitTarget = L.polyline(coords, {
+        renderer,
+        color: meta.color,
+        weight: 16,
+        opacity: 0,
+      });
+      hitTarget.bindTooltip(
+        `<div style="font-size:11px;line-height:1.35"><strong style="color:${meta.color}">${meta.nameTH}</strong><br/><span style="color:#64748b">คลิกเพื่อดูข้อมูลสายและสถานี</span></div>`,
+        { sticky: true, direction: 'top' }
+      );
+      hitTarget.on('click', (e: L.LeafletMouseEvent) => {
+        L.DomEvent.stopPropagation(e);
+        setClickedLinePin({ lineKey, lat: e.latlng.lat, lng: e.latlng.lng });
+        onInspectLineRef.current(lineKey);
+      });
+      hitTarget.addTo(layer);
+    }
+
+    // 4. Draw clickable station nodes along lines (highlighting active lines & selected station)
+    for (const st of allStations) {
+      const lineKey = normalizeLineKey(st.line_code);
+      const meta = getLineMeta(st.line_code);
+      const isHighlighted = hasHighlight && highlightedSet.has(lineKey);
+      const isDimmed = hasHighlight && !isHighlighted;
+      const isPicked = st.id === selectedStationId;
+      const rs = reachableById.get(st.id);
+      const code = getStationShortCode(st.id);
+
+      const dot = L.circleMarker([st.lat, st.lng], {
+        renderer,
+        radius: isPicked ? 7.5 : isHighlighted ? 5.5 : 3.5,
+        color: isPicked ? '#1e1b4b' : isHighlighted ? meta.color : '#ffffff',
+        weight: isPicked ? 3 : isHighlighted ? 2.5 : 1.5,
+        fillColor: isHighlighted ? '#ffffff' : meta.color,
+        fillOpacity: isDimmed ? 0.25 : 0.96,
+        opacity: isDimmed ? 0.25 : 1,
+      });
+
+      const sp = rs?.station_portal_prices;
+      const portalLines: string[] = [];
+      if (sp?.condo) {
+        portalLines.push(
+          `<span style="color:#0369a1;font-weight:600">คอนโด ฿${sp.condo.p25_monthly_thb.toLocaleString()}–฿${sp.condo.p75_monthly_thb.toLocaleString()}/ด.</span> <span style="color:#64748b">(PropertyHub)</span>`
+        );
+      }
+      if (sp?.apartment) {
+        portalLines.push(
+          `<span style="color:#0f766e;font-weight:600">อพาร์ตเมนต์ ฿${sp.apartment.p25_monthly_thb.toLocaleString()}–฿${sp.apartment.p75_monthly_thb.toLocaleString()}/ด.</span> <span style="color:#64748b">(RentHub)</span>`
+        );
+      }
+      const commuteLine = rs
+        ? `<div style="margin-top:2px">ถึงออฟฟิศ ~<strong>${rs.commute_minutes} นาที</strong> • ค่าโดยสาร ฿${rs.one_way_fare_thb} ${rs.transfers > 0 ? `• เปลี่ยนสาย ${rs.transfers} ครั้ง` : '• ต่อเดียว'}</div>`
+        : '';
+      const benchLine = portalLines.length > 0 ? `<div style="margin-top:2px">${portalLines.join('<br/>')}</div>` : '';
+
+      dot.bindTooltip(
+        `<div style="font-size:12px;line-height:1.4">
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="display:inline-block;padding:1px 5px;border-radius:4px;font-family:monospace;font-size:10px;font-weight:700;background:${meta.color};color:${meta.textOnColor}">${code}</span>
+            <strong>${st.name_th}</strong> <span style="color:#64748b">(${st.name_en})</span>
+          </div>
+          <div style="font-size:11px;color:${meta.color};font-weight:600">${meta.nameTH}</div>
+          ${commuteLine}${benchLine}
+          <div style="margin-top:2px;font-size:10px;color:#64748b">คลิกเพื่อตั้งสถานีนี้เป็นจุดหมายค้นหา</div>
+        </div>`,
+        { direction: 'top', offset: [0, -6] }
+      );
+
+      dot.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        onSelectStationRef.current(st);
+      });
+
+      dot.addTo(layer);
+    }
+  }, [allStations, networkEdges, highlightedSet, selectedStationId, stationsById, reachableById]);
+
+  // Smoothly fit bounds only when the user explicitly clicks a line pill in the Highlight Bar
+  useEffect(() => {
+    if (!mapRef.current || lineFitTick === 0 || highlightedLines.length === 0) return;
+
+    const targetPoints: [number, number][] = [];
+    for (const st of allStations) {
+      if (highlightedSet.has(normalizeLineKey(st.line_code))) {
+        targetPoints.push([st.lat, st.lng]);
+      }
+    }
+    if (targetPoints.length >= 2) {
+      mapRef.current.fitBounds(L.latLngBounds(targetPoints), {
+        paddingTopLeft: [36, 108],
+        paddingBottomRight: [36, 48],
+        maxZoom: 13,
+        animate: true,
+        duration: 0.45,
+      });
+    }
+  }, [lineFitTick]);
 
   // Render color-coded reachable station zones
   useEffect(() => {
@@ -116,17 +469,25 @@ export function CommuteMap({
     if (!layer || !renderer) return;
     layer.clearLayers();
 
+    const hasHighlight = highlightedSet.size > 0;
+
     for (const rs of reachableStations) {
+      const lineKey = normalizeLineKey(rs.station.line_code);
+      if (hasHighlight && filterByHighlightedLines && !highlightedSet.has(lineKey)) {
+        continue;
+      }
       const color = ZONE_HEX[rs.zone_color] || '#64748b';
       const opLabel = OPERATOR_LABEL[rs.station.operator] || rs.station.operator;
+      const dimmed = hasHighlight && !highlightedSet.has(lineKey);
+
       const circle = L.circle([rs.station.lat, rs.station.lng], {
         renderer,
-        radius: 550,
+        radius: 520,
         color,
-        weight: 1.25,
-        opacity: 0.5,
+        weight: dimmed ? 0.75 : 1.25,
+        opacity: dimmed ? 0.2 : 0.48,
         fillColor: color,
-        fillOpacity: 0.14,
+        fillOpacity: dimmed ? 0.05 : 0.13,
       });
 
       const sp = rs.station_portal_prices;
@@ -152,17 +513,8 @@ export function CommuteMap({
         { direction: 'top', sticky: true }
       );
       circle.addTo(layer);
-
-      L.circleMarker([rs.station.lat, rs.station.lng], {
-        renderer,
-        radius: 3.5,
-        color: '#ffffff',
-        weight: 1.5,
-        fillColor: color,
-        fillOpacity: 0.95,
-      }).addTo(layer);
     }
-  }, [reachableStations]);
+  }, [reachableStations, highlightedSet, filterByHighlightedLines]);
 
   // Render listing pins via Canvas for smooth 60fps interaction across hundreds of buildings
   useEffect(() => {
@@ -246,7 +598,7 @@ export function CommuteMap({
     }
   }, [listings, selectedListingId, compareIds, onSelectListing]);
 
-  // Draw highlighted transit route for the currently selected listing
+  // Draw highlighted multi-color transit route for the currently selected listing
   useEffect(() => {
     const layer = routeLayerRef.current;
     if (!layer) return;
@@ -255,19 +607,6 @@ export function CommuteMap({
     if (!selectedListingId) return;
     const selected = listings.find((l) => l.id === selectedListingId);
     if (!selected) return;
-
-    const stationCoordsById = new Map<string, [number, number]>();
-    for (const rs of reachableStations) {
-      stationCoordsById.set(rs.station.id, [rs.station.lat, rs.station.lng]);
-    }
-    stationCoordsById.set(selected.origin_station.id, [
-      selected.origin_station.lat,
-      selected.origin_station.lng,
-    ]);
-    stationCoordsById.set(selected.dest_station.id, [
-      selected.dest_station.lat,
-      selected.dest_station.lng,
-    ]);
 
     // Direct door-to-door line when no rail ride is needed (same nearest station)
     if (selected.route.station_ids.length <= 1) {
@@ -281,42 +620,426 @@ export function CommuteMap({
       return;
     }
 
+    // Home -> Origin station feeder leg
     L.polyline(
       [
         [selected.lat, selected.lng],
         [selected.origin_station.lat, selected.origin_station.lng],
       ],
-      { color: '#4f46e5', weight: 3, dashArray: '5, 6', opacity: 0.85 }
+      { color: '#334155', weight: 3, dashArray: '5, 6', opacity: 0.85 }
     ).addTo(layer);
 
-    const railPoints: [number, number][] = [];
-    for (const sid of selected.route.station_ids) {
-      const coord = stationCoordsById.get(sid);
-      if (coord) railPoints.push(coord);
-    }
-    if (railPoints.length >= 2) {
-      L.polyline(railPoints, {
-        color: '#4f46e5',
-        weight: 4.5,
-        opacity: 0.9,
-      }).addTo(layer);
+    // Rail legs colored by each transit line's official color
+    const ids = selected.route.station_ids;
+    for (let i = 0; i < ids.length - 1; i++) {
+      const a = stationsById.get(ids[i]);
+      const b = stationsById.get(ids[i + 1]);
+      if (!a || !b) continue;
+
+      const isCrossSystemTransfer = a.operator !== b.operator;
+      const coords: [number, number][] = [
+        [a.lat, a.lng],
+        [b.lat, b.lng],
+      ];
+
+      if (isCrossSystemTransfer) {
+        L.polyline(coords, {
+          color: '#ffffff',
+          weight: 7,
+          opacity: 0.9,
+        }).addTo(layer);
+        L.polyline(coords, {
+          color: '#334155',
+          weight: 3.5,
+          dashArray: '4, 5',
+          opacity: 0.95,
+        }).addTo(layer);
+      } else {
+        const lineKey = resolveRouteSegmentLineKey(a, b);
+        const meta = getLineMeta(lineKey);
+        L.polyline(coords, {
+          color: '#ffffff',
+          weight: 9.5,
+          opacity: 0.95,
+          lineCap: 'round',
+        }).addTo(layer);
+        L.polyline(coords, {
+          color: meta.color,
+          weight: 6,
+          opacity: 1,
+          lineCap: 'round',
+        }).addTo(layer);
+      }
     }
 
+    // Dest station -> Office feeder leg
     L.polyline(
       [
         [selected.dest_station.lat, selected.dest_station.lng],
         [office.lat, office.lng],
       ],
-      { color: '#4f46e5', weight: 3, dashArray: '5, 6', opacity: 0.85 }
+      { color: '#334155', weight: 3, dashArray: '5, 6', opacity: 0.85 }
     ).addTo(layer);
-  }, [selectedListingId, listings, reachableStations, office.lat, office.lng]);
+  }, [selectedListingId, listings, stationsById, office.lat, office.lng]);
+
+  // Render Google Maps-style blue dot + GPS accuracy ring when user locates themselves
+  useEffect(() => {
+    const layer = userLocationLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!userLocation) return;
+
+    if (userLocation.accuracy > 0 && userLocation.accuracy <= 2000) {
+      L.circle([userLocation.lat, userLocation.lng], {
+        radius: userLocation.accuracy,
+        color: '#3b82f6',
+        weight: 1,
+        opacity: 0.45,
+        fillColor: '#60a5fa',
+        fillOpacity: 0.14,
+        interactive: false,
+      }).addTo(layer);
+    }
+
+    const blueDotIcon = L.divIcon({
+      className: '',
+      html: `<div class="user-location-dot" title="ตำแหน่งปัจจุบันของคุณ"></div>`,
+      iconSize: [16, 16],
+      iconAnchor: [8, 8],
+    });
+
+    const dot = L.marker([userLocation.lat, userLocation.lng], {
+      icon: blueDotIcon,
+      zIndexOffset: 900,
+    });
+    dot.bindTooltip(
+      `<div style="font-size:11px"><strong>ตำแหน่งปัจจุบันของคุณ</strong>${
+        userLocation.accuracy > 0 ? `<br/><span style="color:#64748b">ความแม่นยำ ±${Math.round(userLocation.accuracy)} ม.</span>` : ''
+      }</div>`,
+      { direction: 'top', offset: [0, -8] }
+    );
+    dot.addTo(layer);
+  }, [userLocation]);
+
+  // Render Google Maps-style colored pin + label on the clicked transit line
+  useEffect(() => {
+    const layer = linePinLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!inspectedLine || !clickedLinePin || clickedLinePin.lineKey !== inspectedLine) {
+      return;
+    }
+
+    const meta = getLineMeta(inspectedLine);
+    const pinIcon = L.divIcon({
+      className: '',
+      html: `<div style="display:flex;align-items:center;gap:6px;transform:translate(-10px,-14px);pointer-events:none;white-space:nowrap;">
+        <span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:9999px;background:${meta.color};border:2.5px solid #fff;box-shadow:0 4px 12px rgba(15,23,42,0.35);">
+          <span style="width:6px;height:6px;border-radius:9999px;background:#fff;"></span>
+        </span>
+        <span style="padding:2px 8px;border-radius:9999px;background:rgba(15,23,42,0.86);color:#fff;font-size:11px;font-weight:700;box-shadow:0 4px 12px rgba(15,23,42,0.28);backdrop-filter:blur(4px);">${meta.nameEN}</span>
+      </div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+    });
+    L.marker([clickedLinePin.lat, clickedLinePin.lng], {
+      icon: pinIcon,
+      interactive: false,
+      zIndexOffset: 850,
+    }).addTo(layer);
+  }, [inspectedLine, clickedLinePin]);
+
+  const handleZoomToInspectedLine = () => {
+    if (!mapRef.current || !inspectedLine) return;
+    const pts: [number, number][] = [];
+    for (const st of allStations) {
+      if (normalizeLineKey(st.line_code) === inspectedLine) {
+        pts.push([st.lat, st.lng]);
+      }
+    }
+    if (pts.length >= 2) {
+      mapRef.current.fitBounds(L.latLngBounds(pts), {
+        paddingTopLeft: [360, 108],
+        paddingBottomRight: [48, 48],
+        maxZoom: 13,
+        animate: true,
+        duration: 0.45,
+      });
+    }
+  };
+
+  // Auto-dismiss geolocation status toast after 5 seconds
+  useEffect(() => {
+    if (!geoMessage) return;
+    const t = window.setTimeout(() => setGeoMessage(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [geoMessage]);
+
+  const handleLocateCurrentPosition = () => {
+    if (!('geolocation' in navigator)) {
+      setGeoMessage({
+        tone: 'error',
+        text: 'เบราว์เซอร์นี้ไม่รองรับการระบุตำแหน่ง (ต้องเปิดผ่าน HTTPS หรือ localhost)',
+      });
+      return;
+    }
+
+    setLocating(true);
+    setGeoMessage(null);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const accuracy = pos.coords.accuracy || 0;
+        setUserLocation({ lat, lng, accuracy });
+        setLocating(false);
+
+        const inGreaterBangkok =
+          lat >= 13.45 && lat <= 14.12 && lng >= 100.25 && lng <= 100.98;
+
+        if (mapRef.current) {
+          mapRef.current.flyTo([lat, lng], Math.max(mapRef.current.getZoom(), 14), {
+            animate: true,
+            duration: 0.65,
+          });
+        }
+
+        if (inGreaterBangkok) {
+          skipNextPanRef.current = true;
+          onLocateUser({ lat, lng });
+        } else {
+          setGeoMessage({
+            tone: 'info',
+            text: 'พบตำแหน่งปัจจุบันของคุณแล้ว แต่อยู่นอกเขต กทม.และปริมณฑล จึงยังคงจุดค้นหาเดิมไว้',
+          });
+        }
+      },
+      (err) => {
+        setLocating(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          setGeoMessage({
+            tone: 'error',
+            text: 'กรุณาอนุญาตการเข้าถึงตำแหน่ง (Location) ในเบราว์เซอร์ก่อนใช้งานครับ',
+          });
+        } else if (err.code === err.TIMEOUT) {
+          setGeoMessage({
+            tone: 'error',
+            text: 'ใช้เวลาระบุตำแหน่งนานเกินไป กรุณาลองกดอีกครั้งครับ',
+          });
+        } else {
+          setGeoMessage({
+            tone: 'error',
+            text: 'ไม่สามารถระบุตำแหน่งได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง',
+          });
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 30000,
+      }
+    );
+  };
 
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" />
-      <div className="pointer-events-none absolute bottom-4 left-4 z-[400] hidden rounded-xl border border-slate-200/80 bg-white/95 px-3.5 py-2 text-xs text-slate-600 shadow-md backdrop-blur sm:block">
-        คลิกจุดใดก็ได้บนแผนที่ หรือลากหมุด <strong className="text-indigo-700">“งาน”</strong> • ครอบคลุม BTS / MRT ทุกสาย / ARL / SRT แดง (192 สถานี)
+
+      {/* Floating Transit Line Highlight Bar (Red, Green, Gold, Blue, Purple, Yellow, Pink, ARL) */}
+      <div className="absolute left-3 right-3 top-3 z-[450] max-w-[700px]">
+        <div className="rounded-2xl border border-slate-200/80 bg-white/90 shadow-lg shadow-slate-900/5 backdrop-blur-md">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setBarExpanded((prev) => !prev)}
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-800 transition hover:text-indigo-700"
+            >
+              <Layers className="h-3.5 w-3.5 text-indigo-600" />
+              <span>เส้นทางรถไฟฟ้า</span>
+              {highlightedLines.length > 0 && (
+                <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                  {highlightedLines.length} สาย
+                </span>
+              )}
+              {barExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              {highlightedLines.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onToggleFilterByHighlightedLines}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      filterByHighlightedLines
+                        ? 'border-indigo-600 bg-indigo-600 text-white shadow-2xs'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Filter className="h-3 w-3" />
+                    เฉพาะสายนี้
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearHighlightedLines}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    ทุกสาย
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {barExpanded && (
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-slate-100/90 px-3 py-2 sm:flex-wrap">
+              {TRANSIT_LINES.map((line) => {
+                const active = highlightedSet.has(line.key);
+                return (
+                  <button
+                    key={line.key}
+                    type="button"
+                    title={line.nameTH}
+                    onClick={() => onToggleHighlightLine(line.key)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? 'shadow-sm ring-2 ring-slate-900/15'
+                        : 'border border-slate-200/90 bg-white/90 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: line.color,
+                            color: line.textOnColor,
+                          }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10"
+                      style={{
+                        backgroundColor: active ? '#ffffff' : line.color,
+                      }}
+                    />
+                    <span>{line.shortLabelTH}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Geolocation Toast Notification */}
+      {geoMessage && (
+        <div
+          className={`absolute bottom-14 left-3 right-16 z-[460] flex max-w-md items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium shadow-lg backdrop-blur-md sm:bottom-14 sm:right-auto ${
+            geoMessage.tone === 'error'
+              ? 'border-rose-200 bg-rose-50/95 text-rose-800'
+              : 'border-blue-200 bg-blue-50/95 text-blue-800'
+          }`}
+        >
+          <span>{geoMessage.text}</span>
+          <button
+            type="button"
+            onClick={() => setGeoMessage(null)}
+            aria-label="ปิดการแจ้งเตือน"
+            className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Google Maps-style Bottom-Right Controls: Current Location + Zoom Stack */}
+      <div className="absolute bottom-7 right-3 z-[450] flex flex-col items-center gap-2">
+        <button
+          type="button"
+          onClick={handleLocateCurrentPosition}
+          disabled={locating}
+          title="ระบุตำแหน่งปัจจุบันของฉัน"
+          aria-label="ระบุตำแหน่งปัจจุบันของฉัน"
+          className={`flex h-10 w-10 items-center justify-center rounded-xl border bg-white/95 shadow-lg shadow-slate-900/12 backdrop-blur-md transition active:scale-95 disabled:cursor-wait ${
+            userLocation
+              ? 'border-blue-200 text-blue-600 hover:bg-blue-50'
+              : 'border-slate-200/90 text-slate-700 hover:bg-slate-50 hover:text-indigo-600'
+          }`}
+        >
+          {locating ? (
+            <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
+          ) : (
+            <LocateFixed className="h-5 w-5" />
+          )}
+        </button>
+
+        <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 shadow-lg shadow-slate-900/12 backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => mapRef.current?.zoomIn()}
+            title="ซูมเข้า"
+            aria-label="ซูมเข้า"
+            className="flex h-9 w-10 items-center justify-center border-b border-slate-100 text-slate-700 transition hover:bg-slate-50 hover:text-indigo-600 active:bg-slate-100"
+          >
+            <Plus className="h-4.5 w-4.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => mapRef.current?.zoomOut()}
+            title="ซูมออก"
+            aria-label="ซูมออก"
+            className="flex h-9 w-10 items-center justify-center text-slate-700 transition hover:bg-slate-50 hover:text-indigo-600 active:bg-slate-100"
+          >
+            <Minus className="h-4.5 w-4.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Floating Transit Line Info Card (opens when clicking any rail line on map or line bar) */}
+      {inspectedLine && (
+        <TransitLineInfoCard
+          lineKey={inspectedLine}
+          allStations={allStations}
+          reachableStations={reachableStations}
+          allListings={allSearchListings}
+          selectedStationId={selectedStationId}
+          filterOnly={filterByHighlightedLines && highlightedSet.has(inspectedLine)}
+          onToggleFilterOnly={onToggleFilterByHighlightedLines}
+          onZoomToLine={handleZoomToInspectedLine}
+          onSelectStation={onSelectStation}
+          onClose={() => {
+            setClickedLinePin(null);
+            onCloseInspectedLine();
+          }}
+        />
+      )}
+
+      {/* Compact On-Map Travel Zone Legend & Quick Hint */}
+      {!inspectedLine && (
+        <div className="pointer-events-none absolute bottom-3 left-3 z-[400] hidden items-center gap-3 rounded-full border border-slate-200/80 bg-white/90 px-3.5 py-1.5 text-[11px] text-slate-600 shadow-md shadow-slate-900/5 backdrop-blur-md sm:flex">
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            ≤20 น.
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+            21–35 น.
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-orange-500" />
+            36–45 น.
+          </span>
+          <span className="h-3 w-px bg-slate-200" />
+          <span className="text-slate-500">
+            คลิกเส้นรถไฟฟ้าดูข้อมูลสาย หรือลากหมุด <strong className="font-semibold text-indigo-700">“งาน”</strong>
+          </span>
+        </div>
+      )}
     </div>
   );
 }

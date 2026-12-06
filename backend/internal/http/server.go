@@ -109,6 +109,7 @@ func NewRouter(pool *pgxpool.Pool, cacheClient *cache.Client, commuteSvc *commut
 	{
 		api.GET("/health", s.handleHealth)
 		api.GET("/presets", s.handlePresets)
+		api.GET("/transit/network", s.handleTransitNetwork)
 		api.GET("/commute/search", s.handleCommuteSearch)
 		api.POST("/commute/compare", s.handleCommuteCompare)
 		api.GET("/listings/:id/price-reports", s.handleListPriceReports)
@@ -234,6 +235,19 @@ func (s *Server) handlePresets(c *gin.Context) {
 	})
 }
 
+func (s *Server) handleTransitNetwork(c *gin.Context) {
+	if s.commuteSvc == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "commute service not initialized"})
+		return
+	}
+	stations, edges := s.commuteSvc.TransitNetwork()
+	c.Header("Cache-Control", "public, max-age=3600")
+	c.JSON(http.StatusOK, gin.H{
+		"stations": stations,
+		"edges":    edges,
+	})
+}
+
 func (s *Server) handleCommuteSearch(c *gin.Context) {
 	if s.commuteSvc == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "commute service not initialized"})
@@ -258,7 +272,7 @@ func (s *Server) handleCommuteSearch(c *gin.Context) {
 	workdays, _ := strconv.Atoi(c.DefaultQuery("workdays", "22"))
 	walkMaxM, _ := strconv.Atoi(c.DefaultQuery("walk_max_m", "800"))
 	sortBy := c.DefaultQuery("sort", "time")
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "450"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "800"))
 
 	resp, cacheHit, err := s.commuteSvc.Search(c.Request.Context(), commute.SearchParams{
 		Lat:              lat,

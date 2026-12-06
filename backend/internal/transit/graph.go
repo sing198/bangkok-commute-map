@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"fmt"
 	"math"
+	"sort"
 )
 
 const (
@@ -76,6 +77,89 @@ func (g *Graph) AllStations() []Station {
 		out = append(out, s)
 	}
 	return out
+}
+
+// ResolveSegmentLineCode returns the canonical rail line_code for a non-transfer segment
+// between two stations (handling shared trunk/branch hubs like Siam, Tao Poon, Muang Thong Thani, Bang Sue).
+func ResolveSegmentLineCode(from, to Station) string {
+	if from.LineCode == to.LineCode {
+		return from.LineCode
+	}
+	// Shared interchange hubs carry their trunk line_code; when connecting to a branch/secondary line,
+	// the segment belongs to the non-hub station's line_code.
+	switch from.ID {
+	case "BTS_CEN", "MRT_BL10", "MRT_PK10", "SRT_RN01":
+		return to.LineCode
+	}
+	switch to.ID {
+	case "BTS_CEN", "MRT_BL10", "MRT_PK10", "SRT_RN01":
+		return from.LineCode
+	}
+	return from.LineCode
+}
+
+// NetworkSnapshot returns deterministically sorted stations and deduplicated undirected edges
+// annotated with canonical rail line_codes for map line highlighting and station search.
+func (g *Graph) NetworkSnapshot() ([]Station, []NetworkEdge) {
+	stations := g.AllStations()
+	sort.Slice(stations, func(i, j int) bool {
+		if stations[i].LineCode != stations[j].LineCode {
+			return stations[i].LineCode < stations[j].LineCode
+		}
+		return stations[i].ID < stations[j].ID
+	})
+
+	type pairKey struct {
+		a, b string
+	}
+	seen := make(map[pairKey]bool)
+	var edges []NetworkEdge
+
+	for fromID, list := range g.adj {
+		fromSt, okFrom := g.stations[fromID]
+		if !okFrom {
+			continue
+		}
+		for _, e := range list {
+			toSt, okTo := g.stations[e.To]
+			if !okTo {
+				continue
+			}
+			a, b := fromID, e.To
+			if a > b {
+				a, b = b, a
+			}
+			pk := pairKey{a: a, b: b}
+			if seen[pk] {
+				continue
+			}
+			seen[pk] = true
+
+			lineCode := ""
+			if !e.IsTransfer {
+				lineCode = ResolveSegmentLineCode(fromSt, toSt)
+			}
+			edges = append(edges, NetworkEdge{
+				From:          fromID,
+				To:            e.To,
+				LineCode:      lineCode,
+				TravelMinutes: e.TravelMinutes,
+				IsTransfer:    e.IsTransfer,
+			})
+		}
+	}
+
+	sort.Slice(edges, func(i, j int) bool {
+		if edges[i].LineCode != edges[j].LineCode {
+			return edges[i].LineCode < edges[j].LineCode
+		}
+		if edges[i].From != edges[j].From {
+			return edges[i].From < edges[j].From
+		}
+		return edges[i].To < edges[j].To
+	})
+
+	return stations, edges
 }
 
 type stateKey struct {

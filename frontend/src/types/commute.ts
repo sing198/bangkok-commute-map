@@ -28,6 +28,7 @@ export const OPERATOR_PILL_STYLE: Record<OperatorCode, string> = {
 };
 
 export type SortMode = 'time' | 'commute_cost' | 'true_cost';
+export type PropertyTypeFilter = 'all' | 'condo' | 'apartment';
 
 export interface OfficePreset {
   id: string;
@@ -50,6 +51,19 @@ export interface Station {
   lng: number;
   portal_condo_url?: string;
   portal_apt_url?: string;
+}
+
+export interface NetworkEdge {
+  from: string;
+  to: string;
+  line_code?: string;
+  travel_minutes: number;
+  is_transfer: boolean;
+}
+
+export interface TransitNetworkResponse {
+  stations: Station[];
+  edges: NetworkEdge[];
 }
 
 export interface NearestStation {

@@ -15,8 +15,8 @@ import (
 
 const (
 	searchCacheTTL      = 15 * time.Minute
-	defaultSearchLimit  = 450
-	maxSearchLimit      = 1000
+	defaultSearchLimit  = 800
+	maxSearchLimit      = 2500
 	maxAccessQueryDistM = 2500
 )
 
@@ -162,6 +162,14 @@ func NewService(repo *Repository, graph *transit.Graph, cacheClient *cache.Clien
 	}
 }
 
+// TransitNetwork returns the full in-memory Bangkok rail stations and track segments for UI search and map line overlays.
+func (s *Service) TransitNetwork() ([]transit.Station, []transit.NetworkEdge) {
+	if s == nil || s.graph == nil {
+		return nil, nil
+	}
+	return s.graph.NetworkSnapshot()
+}
+
 // NormalizeParams applies defaults and bounds to search parameters.
 func NormalizeParams(p SearchParams) SearchParams {
 	if p.MaxMinutes <= 0 {
@@ -201,7 +209,7 @@ func NormalizeParams(p SearchParams) SearchParams {
 func QuantizedCacheKey(p SearchParams) string {
 	qLat := math.Round(p.Lat*1000) / 1000
 	qLng := math.Round(p.Lng*1000) / 1000
-	return fmt.Sprintf("commute:search:v9:%.3f:%.3f:%d:%d:%d:%t:%d:%d:%s:%d",
+	return fmt.Sprintf("commute:search:v11:%.3f:%.3f:%d:%d:%d:%t:%d:%d:%s:%d",
 		qLat, qLng, p.MaxMinutes, p.MaxBudget, p.MaxCommuteBudget, p.VerifiedOnly, p.Workdays, p.WalkMaxM, p.Sort, p.Limit)
 }
 

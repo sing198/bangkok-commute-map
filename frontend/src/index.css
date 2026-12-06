@@ -4,27 +4,126 @@
 @layer base {
   body {
     font-family: "Inter", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color: #0f172a;
+    background-color: #f8fafc;
   }
+
+  /* Subtle, clean custom scrollbars */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.45);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(100, 116, 139, 0.65);
+  }
+}
+
+/* Clean custom range sliders */
+input[type="range"].bkk-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: #e2e8f0;
+  outline: none;
+  transition: background 150ms ease;
+}
+
+input[type="range"].bkk-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2.5px solid var(--slider-accent, #4f46e5);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+input[type="range"].bkk-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.24);
+}
+
+input[type="range"].bkk-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2.5px solid var(--slider-accent, #4f46e5);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+}
+
+/* Hide horizontal scrollbar on compact pill bars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Custom Leaflet UI polish */
 .leaflet-container {
   font-family: "Inter", "Noto Sans Thai", sans-serif;
-  background: #f1f5f9;
+  background: #eef2f6;
 }
 
-/* Soften OSM tile colors slightly so colored commute zones and pins pop clearly */
-.leaflet-tile-pane {
-  filter: saturate(0.72) brightness(1.02);
+/* Crisp modern Leaflet tooltips */
+.leaflet-tooltip {
+  border: 1px solid rgba(226, 232, 240, 0.95) !important;
+  border-radius: 12px !important;
+  padding: 8px 11px !important;
+  background: rgba(255, 255, 255, 0.97) !important;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.16), 0 4px 10px -4px rgba(15, 23, 42, 0.08) !important;
+  color: #0f172a !important;
+  backdrop-filter: blur(8px);
 }
 
-.leaflet-popup-content-wrapper {
-  border-radius: 12px;
-  box-shadow: 0 10px 25px -5px rgb(15 23 42 / 0.15);
+.leaflet-tooltip-top::before {
+  border-top-color: rgba(255, 255, 255, 0.97) !important;
 }
 
-.leaflet-popup-content {
-  margin: 12px 14px;
+/* Clean rounded Leaflet zoom buttons */
+.leaflet-control-zoom.leaflet-bar {
+  border: 1px solid rgba(226, 232, 240, 0.9) !important;
+  border-radius: 14px !important;
+  overflow: hidden;
+  box-shadow: 0 6px 18px -4px rgba(15, 23, 42, 0.14) !important;
+}
+
+.leaflet-control-zoom.leaflet-bar a {
+  width: 34px !important;
+  height: 34px !important;
+  line-height: 34px !important;
+  color: #334155 !important;
+  background: rgba(255, 255, 255, 0.95) !important;
+  border-bottom-color: #f1f5f9 !important;
+  font-weight: 600 !important;
+}
+
+.leaflet-control-zoom.leaflet-bar a:hover {
+  background: #f8fafc !important;
+  color: #4f46e5 !important;
+}
+
+.leaflet-control-attribution {
+  font-size: 10px !important;
+  background: rgba(255, 255, 255, 0.78) !important;
+  backdrop-filter: blur(4px);
+  border-top-left-radius: 8px;
 }
 
 .office-pin-pulse {
@@ -32,15 +131,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 9999px;
-  background: #4f46e5;
+  background: linear-gradient(135deg, #4f46e5, #6366f1);
   color: #ffffff;
   border: 3px solid #ffffff;
-  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.45);
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.48);
   font-weight: 700;
-  font-size: 13px;
+  font-size: 12px;
+  letter-spacing: -0.01em;
 }
 
 .office-pin-pulse::after {
@@ -49,16 +149,36 @@
   inset: -8px;
   border-radius: 9999px;
   border: 2px solid rgba(79, 70, 229, 0.45);
-  animation: bkk-pulse 1.8s ease-out infinite;
+  animation: bkk-pulse 2s ease-out infinite;
 }
 
 @keyframes bkk-pulse {
   0% {
-    transform: scale(0.8);
+    transform: scale(0.82);
     opacity: 0.9;
   }
   100% {
-    transform: scale(1.45);
+    transform: scale(1.48);
     opacity: 0;
   }
+}
+
+/* Google Maps-style pulsing blue current-location dot */
+.user-location-dot {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #2563eb;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.55);
+}
+
+.user-location-dot::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  border-radius: 9999px;
+  background: rgba(37, 99, 235, 0.25);
+  animation: bkk-pulse 2.2s ease-out infinite;
 }
