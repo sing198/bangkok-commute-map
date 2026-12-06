@@ -151,15 +151,23 @@ function makeBaseListings(isDual: boolean) {
         score: 94,
         conv_m: 80,
         conv_th: '7-Eleven',
+        conv_lat: 13.738,
+        conv_lng: 100.5612,
         conv_500m: 5,
         mall_m: 180,
         mall_th: 'Terminal 21',
+        mall_lat: 13.7377,
+        mall_lng: 100.5604,
         park_m: 620,
         park_th: 'สวนเบญจกิติ',
         park_en: 'Benjakitti Park',
+        park_lat: 13.7318,
+        park_lng: 100.5588,
         hosp_m: 1150,
         hosp_th: 'รพ.บำรุงราษฎร์',
         hosp_en: 'Bumrungrad Hospital',
+        hosp_lat: 13.7463,
+        hosp_lng: 100.5528,
       },
     },
     {
@@ -584,5 +592,92 @@ test.describe('Bangkok Commute Map E2E', () => {
     await expect(cmpDialog.getByText('Person A').first()).toBeVisible();
     await expect(cmpDialog.getByText('Person B').first()).toBeVisible();
     expect(compareBodies.some((b) => Boolean(b.office_b))).toBe(true);
+  });
+
+  test('Airbnb Price Pills, Pin Mode toggle, Walk Radius Ring & OSM POI pins, and Smart Clustering', async ({ page }) => {
+    await setupApiAndTileMocks(page);
+    await page.goto('/');
+
+    // 1) Default "ป้ายราคา" mode renders Airbnb price pills for listings
+    const pricePill1 = page.locator('.bkk-price-pill[data-listing-id="LST_E2E_1"]');
+    const pricePill2 = page.locator('.bkk-price-pill[data-listing-id="LST_E2E_2"]');
+    await expect(pricePill1).toBeVisible();
+    await expect(pricePill1).toContainText('฿24k');
+    await expect(pricePill2).toContainText('฿12k');
+
+    // 2) Switch to "จุดเวลา" mode -> hides price pills; switch back -> restores them
+    await page.getByRole('button', { name: 'จุดเวลา', exact: true }).click();
+    await expect(page.locator('.bkk-price-pill')).toHaveCount(0);
+    await page.getByRole('button', { name: 'ป้ายราคา', exact: true }).click();
+    await expect(pricePill1).toBeVisible();
+
+    // 3) Click Airbnb price pill (On Nut ฿12k) directly on map -> highlights dark navy & opens preview card
+    await pricePill2.click();
+    await expect(pricePill2).toHaveClass(/bkk-price-pill--selected/);
+    await expect(page.getByRole('button', { name: 'ปิดพรีวิวที่พัก' })).toBeVisible();
+
+    // Select Ashton Asoke -> pops selected ฿24k pill above office pin & renders 500m/800m walk rings + OSM POI pins
+    await page.getByText('แอชตัน อโศก').first().click();
+    await expect(pricePill1).toHaveClass(/bkk-price-pill--selected/);
+    await expect(page.locator('[data-walk-ring="500"]')).toBeVisible();
+    await expect(page.locator('[data-walk-ring="800"]')).toBeVisible();
+    await expect(page.locator('.bkk-poi-pin[data-poi-kind="mall"]')).toContainText('Terminal 21');
+    await expect(page.locator('.bkk-poi-pin[data-poi-kind="park"]')).toContainText('สวนเบญจกิติ');
+
+    // Toggle Walk Ring & POIs off and back on inside SelectedListingMapCard
+    await page.getByRole('button', { name: 'รัศมีเดิน & POI' }).click();
+    await expect(page.locator('[data-walk-ring="500"]')).toHaveCount(0);
+    await expect(page.locator('.bkk-poi-pin')).toHaveCount(0);
+    await page.getByRole('button', { name: 'รัศมีเดิน & POI' }).click();
+    await expect(page.locator('[data-walk-ring="500"]')).toBeVisible();
+
+    // 4) Smart Clustering when >24 dense listings appear at city zoom (zoom 12, On Nut area)
+    await page.route('**/api/commute/search**', async (route) => {
+      const template = makeBaseListings(false)[1];
+      const dense = Array.from({ length: 30 }, (_, i) => ({
+        ...template,
+        id: `LST_DENSE_${i}`,
+        title_th: `คอนโดอ่อนนุช ${i + 1}`,
+        title_en: `On Nut Condo ${i + 1}`,
+        estimated_rent_thb: 12000 + (i % 5) * 1000,
+        lat: 13.706 + (i % 6) * 0.0005,
+        lng: 100.601 + Math.floor(i / 6) * 0.0005,
+      }));
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'X-Cache': 'HIT', 'X-Query-Time-Ms': '3.10' },
+        body: JSON.stringify({
+          office: { lat: 13.7367, lng: 100.5603 },
+          params: {
+            max_minutes: 35,
+            max_budget: 0,
+            max_commute_budget: 0,
+            verified_only: false,
+            workdays: 22,
+            walk_max_m: 800,
+            sort: 'time',
+            limit: 1200,
+          },
+          detour_factor: 1.4,
+          total_listings_count: dense.length,
+          returned_listings_count: dense.length,
+          nearest_office_stations: [{ station: MOCK_STATIONS[0], distance_m: 120 }],
+          reachable_stations: [],
+          listings: dense,
+        }),
+      });
+    });
+
+    await page.goto('/');
+    const clusterPill = page.locator('.bkk-cluster-pill').first();
+    await expect(clusterPill).toBeVisible();
+    await expect(clusterPill.locator('.bkk-cluster-count')).toContainText('30');
+    await expect(clusterPill.locator('.bkk-cluster-rent')).toContainText('~฿');
+
+    // Clicking cluster zooms in (>=14) and expands into individual Airbnb price pills
+    await clusterPill.click();
+    await expect(page.locator('.bkk-cluster-pill')).toHaveCount(0);
+    await expect(page.locator('.bkk-price-pill').first()).toBeVisible();
   });
 });

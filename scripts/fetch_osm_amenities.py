@@ -141,8 +141,8 @@ def find_nearest_and_count(
     max_dist_m: int,
     count_radius_m: int = 0,
     cell_deg: float = 0.015,
-) -> tuple[int, str, str, int]:
-    """Return (nearest_walk_m, name_th, name_en, count_within_radius)."""
+) -> tuple[int, str, str, float, float, int]:
+    """Return (nearest_walk_m, name_th, name_en, poi_lat, poi_lng, count_within_radius)."""
     gx = int(math.floor(lat / cell_deg))
     gy = int(math.floor(lng / cell_deg))
     span = max(1, int(math.ceil((max_dist_m / 111000.0) / cell_deg)) + 1)
@@ -150,6 +150,8 @@ def find_nearest_and_count(
     best_d = 1e9
     best_th = ""
     best_en = ""
+    best_lat = 0.0
+    best_lng = 0.0
     cnt = 0
     # Convert walk thresholds back to straight-line for fast filter
     max_straight = max_dist_m / WALK_DETOUR
@@ -166,16 +168,18 @@ def find_nearest_and_count(
                     best_d = d
                     best_th = p["name_th"]
                     best_en = p["name_en"]
+                    best_lat = p["lat"]
+                    best_lng = p["lng"]
                 if count_straight > 0 and d <= count_straight:
                     cnt += 1
 
     if best_d >= 1e9:
-        return 0, "", "", cnt
+        return 0, "", "", 0.0, 0.0, cnt
 
     walk_m = max(20, int(round((best_d * WALK_DETOUR) / 10.0) * 10))
     if walk_m > max_dist_m:
-        return 0, "", "", cnt
-    return walk_m, best_th, best_en, cnt
+        return 0, "", "", 0.0, 0.0, cnt
+    return walk_m, best_th, best_en, round(best_lat, 5), round(best_lng, 5), cnt
 
 
 def score_decay(dist_m: int, ideal_m: int, max_m: int, max_pts: float) -> float:
@@ -251,19 +255,19 @@ def main() -> int:
         lat = float(b["lat"])
         lng = float(b["lng"])
 
-        conv_m, conv_th, conv_en, conv_500 = find_nearest_and_count(
+        conv_m, conv_th, conv_en, conv_lat, conv_lng, conv_500 = find_nearest_and_count(
             lat, lng, poi_grids["convenience"], max_dist_m=1000, count_radius_m=500
         )
-        super_m, super_th, super_en, _ = find_nearest_and_count(
+        super_m, super_th, super_en, super_lat, super_lng, _ = find_nearest_and_count(
             lat, lng, poi_grids["supermarket"], max_dist_m=1500
         )
-        mall_m, mall_th, mall_en, _ = find_nearest_and_count(
+        mall_m, mall_th, mall_en, mall_lat, mall_lng, _ = find_nearest_and_count(
             lat, lng, poi_grids["mall"], max_dist_m=2500
         )
-        park_m, park_th, park_en, _ = find_nearest_and_count(
+        park_m, park_th, park_en, park_lat, park_lng, _ = find_nearest_and_count(
             lat, lng, poi_grids["park"], max_dist_m=2000
         )
-        hosp_m, hosp_th, hosp_en, _ = find_nearest_and_count(
+        hosp_m, hosp_th, hosp_en, hosp_lat, hosp_lng, _ = find_nearest_and_count(
             lat, lng, poi_grids["hospital"], max_dist_m=3000
         )
 
@@ -284,6 +288,8 @@ def main() -> int:
             entry["conv_m"] = conv_m
             entry["conv_th"] = conv_th
             entry["conv_en"] = conv_en
+            entry["conv_lat"] = conv_lat
+            entry["conv_lng"] = conv_lng
         if conv_500 > 0:
             entry["conv_500m"] = conv_500
         if super_m > 0:
@@ -291,21 +297,29 @@ def main() -> int:
             entry["super_m"] = super_m
             entry["super_th"] = super_th
             entry["super_en"] = super_en
+            entry["super_lat"] = super_lat
+            entry["super_lng"] = super_lng
         if mall_m > 0:
             has_mall += 1
             entry["mall_m"] = mall_m
             entry["mall_th"] = mall_th
             entry["mall_en"] = mall_en
+            entry["mall_lat"] = mall_lat
+            entry["mall_lng"] = mall_lng
         if park_m > 0:
             has_park += 1
             entry["park_m"] = park_m
             entry["park_th"] = park_th
             entry["park_en"] = park_en
+            entry["park_lat"] = park_lat
+            entry["park_lng"] = park_lng
         if hosp_m > 0:
             has_hosp += 1
             entry["hosp_m"] = hosp_m
             entry["hosp_th"] = hosp_th
             entry["hosp_en"] = hosp_en
+            entry["hosp_lat"] = hosp_lat
+            entry["hosp_lng"] = hosp_lng
 
         out_buildings[lid] = entry
 

@@ -6,6 +6,7 @@ import {
   Heart,
   MapPin,
   Plus,
+  Radar,
   TrainFront,
   X,
 } from 'lucide-react';
@@ -25,6 +26,8 @@ interface SelectedListingMapCardProps {
   isSaved: boolean;
   isCompared: boolean;
   canCompareMore: boolean;
+  showWalkContext: boolean;
+  onToggleWalkContext: () => void;
   onToggleSave: (listing: ListingResult) => void;
   onToggleCompare: (id: string) => void;
   onClose: () => void;
@@ -35,6 +38,8 @@ export function SelectedListingMapCard({
   isSaved,
   isCompared,
   canCompareMore,
+  showWalkContext,
+  onToggleWalkContext,
   onToggleSave,
   onToggleCompare,
   onClose,
@@ -166,6 +171,19 @@ export function SelectedListingMapCard({
             </span>
           </>
         )}
+        <button
+          type="button"
+          aria-pressed={showWalkContext}
+          onClick={onToggleWalkContext}
+          className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
+            showWalkContext
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+              : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+          }`}
+        >
+          <Radar className="h-3 w-3" />
+          <span>{t('รัศมีเดิน & POI', 'Walk Ring & POIs')}</span>
+        </button>
       </div>
 
       {/* Quick Actions */}

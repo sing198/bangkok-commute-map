@@ -1169,6 +1169,7 @@ export default function App() {
           onToggleSave={handleToggleSaveListing}
           loading={loading}
           totalListingsCount={displayedTotalCount}
+          walkMaxM={filters.walkMaxM}
           focusTarget={focusTarget}
         />
       </main>

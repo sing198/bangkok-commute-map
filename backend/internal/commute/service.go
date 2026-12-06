@@ -318,7 +318,7 @@ func QuantizedCacheKey(p SearchParams) string {
 		qLngB := math.Round(p.LngB*1000) / 1000
 		officeBPart = fmt.Sprintf("%.3f:%.3f", qLatB, qLngB)
 	}
-	return fmt.Sprintf("commute:search:v16:%.3f:%.3f:%s:%d:%d:%d:%d:%d:%s:%s:%t:%d:%d:%d:%d:%d:%d:%s:%d:%s",
+	return fmt.Sprintf("commute:search:v17:%.3f:%.3f:%s:%d:%d:%d:%d:%d:%s:%s:%t:%d:%d:%d:%d:%d:%d:%s:%d:%s",
 		qLat, qLng, officeBPart, p.MaxMinutes, p.MaxBudget, p.MaxCommuteBudget, p.MaxRent, p.MaxTotalBudget,
 		p.PropertyType, strings.Join(p.OriginLines, ","), p.VerifiedOnly,
 		p.MinWalkScore, p.MaxConvM, p.MaxMallM, p.MaxParkM,

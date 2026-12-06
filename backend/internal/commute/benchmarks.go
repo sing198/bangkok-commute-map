@@ -134,23 +134,33 @@ func LoadPortalPrices() PortalPriceStore {
 
 // BuildingAmenities holds factual nearby OpenStreetMap POI proximity and walkability score (0-100) for a building.
 type BuildingAmenities struct {
-	Score         int    `json:"score"`
-	ConvM         int    `json:"conv_m,omitempty"`
-	ConvTH        string `json:"conv_th,omitempty"`
-	ConvEN        string `json:"conv_en,omitempty"`
-	Conv500M      int    `json:"conv_500m,omitempty"`
-	SuperM        int    `json:"super_m,omitempty"`
-	SuperTH       string `json:"super_th,omitempty"`
-	SuperEN       string `json:"super_en,omitempty"`
-	MallM         int    `json:"mall_m,omitempty"`
-	MallTH        string `json:"mall_th,omitempty"`
-	MallEN        string `json:"mall_en,omitempty"`
-	ParkM         int    `json:"park_m,omitempty"`
-	ParkTH        string `json:"park_th,omitempty"`
-	ParkEN        string `json:"park_en,omitempty"`
-	HospM         int    `json:"hosp_m,omitempty"`
-	HospTH        string `json:"hosp_th,omitempty"`
-	HospEN        string `json:"hosp_en,omitempty"`
+	Score    int     `json:"score"`
+	ConvM    int     `json:"conv_m,omitempty"`
+	ConvTH   string  `json:"conv_th,omitempty"`
+	ConvEN   string  `json:"conv_en,omitempty"`
+	ConvLat  float64 `json:"conv_lat,omitempty"`
+	ConvLng  float64 `json:"conv_lng,omitempty"`
+	Conv500M int     `json:"conv_500m,omitempty"`
+	SuperM   int     `json:"super_m,omitempty"`
+	SuperTH  string  `json:"super_th,omitempty"`
+	SuperEN  string  `json:"super_en,omitempty"`
+	SuperLat float64 `json:"super_lat,omitempty"`
+	SuperLng float64 `json:"super_lng,omitempty"`
+	MallM    int     `json:"mall_m,omitempty"`
+	MallTH   string  `json:"mall_th,omitempty"`
+	MallEN   string  `json:"mall_en,omitempty"`
+	MallLat  float64 `json:"mall_lat,omitempty"`
+	MallLng  float64 `json:"mall_lng,omitempty"`
+	ParkM    int     `json:"park_m,omitempty"`
+	ParkTH   string  `json:"park_th,omitempty"`
+	ParkEN   string  `json:"park_en,omitempty"`
+	ParkLat  float64 `json:"park_lat,omitempty"`
+	ParkLng  float64 `json:"park_lng,omitempty"`
+	HospM    int     `json:"hosp_m,omitempty"`
+	HospTH   string  `json:"hosp_th,omitempty"`
+	HospEN   string  `json:"hosp_en,omitempty"`
+	HospLat  float64 `json:"hosp_lat,omitempty"`
+	HospLng  float64 `json:"hosp_lng,omitempty"`
 }
 
 type buildingAmenitiesFile struct {

@@ -752,10 +752,17 @@ func TestLoadBuildingAmenities(t *testing.T) {
 	if len(amenities) < 2500 {
 		t.Fatalf("expected embedded OSM amenities for >=2500 buildings, got %d", len(amenities))
 	}
+	withCoords := 0
 	for id, am := range amenities {
 		if am.Score < 0 || am.Score > 100 {
 			t.Fatalf("building %s has out-of-range walkability score %d", id, am.Score)
 		}
+		if am.ConvLat > 13.0 && am.ConvLng > 100.0 {
+			withCoords++
+		}
+	}
+	if withCoords < 2000 {
+		t.Fatalf("expected >=2000 buildings with exact OSM POI coordinates, got %d", withCoords)
 	}
 }
 

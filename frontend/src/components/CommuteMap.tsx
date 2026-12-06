@@ -3,6 +3,7 @@ import L from 'leaflet';
 import {
   ChevronDown,
   ChevronUp,
+  CircleDot,
   Filter,
   Layers,
   Loader2,
@@ -11,6 +12,7 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Tag,
   X,
 } from 'lucide-react';
 import {
@@ -25,8 +27,17 @@ import {
 import {
   getListingDisplayTitle,
   getStationDisplayName,
+  pickText,
   useI18n,
 } from '../utils/i18n';
+import {
+  clusterListingsByGrid,
+  formatCompactBaht,
+  formatListingPricePill,
+  selectVisiblePricePills,
+  shouldClusterListings,
+  type MapViewportBounds,
+} from '../utils/mapClustering';
 import { formatRentSnapshotDate, getListingRentRange } from '../utils/rentPricing';
 import {
   TRANSIT_LINES,
@@ -74,10 +85,24 @@ interface CommuteMapProps {
   onToggleSave: (listing: ListingResult) => void;
   loading: boolean;
   totalListingsCount: number;
+  walkMaxM: number;
   focusTarget: { lat: number; lng: number; tick: number } | null;
 }
 
 type MapStyleKey = 'street' | 'minimal' | 'satellite';
+type MapPinMode = 'price' | 'time';
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function shortPoiLabel(name: string, maxLen = 14): string {
+  return name.length > maxLen ? `${name.slice(0, maxLen - 1)}…` : name;
+}
 
 const MAP_STYLE_OPTIONS: Array<{
   key: MapStyleKey;
@@ -129,6 +154,7 @@ export function CommuteMap({
   onToggleSave,
   loading,
   totalListingsCount,
+  walkMaxM,
   focusTarget,
 }: CommuteMapProps) {
   const { lang, t } = useI18n();
@@ -140,6 +166,7 @@ export function CommuteMap({
   const officeBMarkerRef = useRef<L.Marker | null>(null);
   const zonesLayerRef = useRef<L.LayerGroup | null>(null);
   const linesLayerRef = useRef<L.LayerGroup | null>(null);
+  const selectedContextLayerRef = useRef<L.LayerGroup | null>(null);
   const listingsLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const userLocationLayerRef = useRef<L.LayerGroup | null>(null);
@@ -154,6 +181,12 @@ export function CommuteMap({
   const prevHasOfficeBRef = useRef(Boolean(officeB));
   const [barExpanded, setBarExpanded] = useState(true);
   const [mapStyle, setMapStyle] = useState<MapStyleKey>('street');
+  const [pinMode, setPinMode] = useState<MapPinMode>('price');
+  const [showWalkContext, setShowWalkContext] = useState(true);
+  const [mapViewport, setMapViewport] = useState<{
+    zoom: number;
+    bounds: MapViewportBounds | null;
+  }>({ zoom: 12, bounds: null });
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
   const [clickedLinePin, setClickedLinePin] = useState<{
     lineKey: TransitLineKey;
@@ -218,13 +251,29 @@ export function CommuteMap({
     // Base tile layer group (managed by mapStyle effect — 100% free, zero API key)
     baseLayerGroupRef.current = L.layerGroup().addTo(map);
 
-    // Layer order: travel zones (bottom) -> rail lines -> active route -> listing pins -> user GPS dot
+    // Layer order: travel zones (bottom) -> rail lines -> walk ring/POIs -> active route -> listing pins -> user GPS dot
     zonesLayerRef.current = L.layerGroup().addTo(map);
     linesLayerRef.current = L.layerGroup().addTo(map);
+    selectedContextLayerRef.current = L.layerGroup().addTo(map);
     routeLayerRef.current = L.layerGroup().addTo(map);
     listingsLayerRef.current = L.layerGroup().addTo(map);
     userLocationLayerRef.current = L.layerGroup().addTo(map);
     linePinLayerRef.current = L.layerGroup().addTo(map);
+
+    const syncViewport = () => {
+      const b = map.getBounds();
+      setMapViewport({
+        zoom: map.getZoom(),
+        bounds: {
+          south: b.getSouth(),
+          north: b.getNorth(),
+          west: b.getWest(),
+          east: b.getEast(),
+        },
+      });
+    };
+    map.on('moveend zoomend', syncViewport);
+    syncViewport();
 
     const officeIcon = L.divIcon({
       className: '',
@@ -727,97 +776,515 @@ export function CommuteMap({
     }
   }, [reachableStations, highlightedSet, filterByHighlightedLines]);
 
-  // Render listing pins via Canvas for smooth 60fps interaction across hundreds of buildings
+  // Render listing pins: Smart Clustering (zoom <= 13) + Airbnb Price Pills / 60fps Canvas Dots
   useEffect(() => {
     const layer = listingsLayerRef.current;
     const renderer = canvasRendererRef.current;
-    if (!layer || !renderer) return;
+    const map = mapRef.current;
+    if (!layer || !renderer || !map) return;
     layer.clearLayers();
 
-    for (const item of listings) {
-      const isSelected = item.id === selectedListingId;
-      const isCompared = compareIds.includes(item.id);
+    const compareSet = new Set(compareIds);
+    const pinnedIds = new Set<string>(compareIds);
+    for (const sid of savedIds) pinnedIds.add(sid);
+    if (selectedListingId) pinnedIds.add(selectedListingId);
+
+    const buildListingTooltipHtml = (item: ListingResult): string => {
       const isSaved = savedIds.has(item.id);
       const isDual = Boolean(item.commute_b);
       const rent = getListingRentRange(item);
       const isVerified = rent !== null && item.price_status === 'verified';
-      const isBuildingMarket = rent !== null && !isVerified;
       const stBench = item.station_rent_benchmark;
-      const color = ZONE_HEX[item.zone_color] || '#475569';
       const opLabel = OPERATOR_LABEL[item.origin_station.operator] || item.origin_station.operator;
       const isDirect = item.route.station_ids.length <= 1;
       const walkLabel = isDirect
-        ? `ตรงถึงออฟฟิศ ~${item.home_access.distance_m} ม.`
+        ? lang === 'en'
+          ? `Direct ~${item.home_access.distance_m}m`
+          : `ตรงถึงออฟฟิศ ~${item.home_access.distance_m} ม.`
         : item.home_access.distance_source === 'osrm_foot'
-          ? `เดินตามถนน ${item.home_access.distance_m} ม.`
-          : `~${item.home_access.distance_m} ม.`;
+          ? lang === 'en'
+            ? `${item.home_access.distance_m}m walk`
+            : `เดินตามถนน ${item.home_access.distance_m} ม.`
+          : `~${item.home_access.distance_m} ${lang === 'en' ? 'm' : 'ม.'}`;
       const commute = isDual
         ? item.combined_monthly_commute_thb ?? item.cost.monthly_commute_thb
         : item.cost.monthly_commute_thb;
-      let priceLine = `<div>${isDual ? 'ค่าเดินทางรวม 2 คน' : 'ค่าเดินทาง'} <strong>฿${commute.toLocaleString()}/ด.</strong></div>`;
+      let priceLine = `<div>${
+        isDual
+          ? lang === 'en'
+            ? '2P commute'
+            : 'ค่าเดินทางรวม 2 คน'
+          : lang === 'en'
+            ? 'Commute'
+            : 'ค่าเดินทาง'
+      } <strong>฿${commute.toLocaleString()}${lang === 'en' ? '/mo' : '/ด.'}</strong></div>`;
       if (rent) {
         const total = item.monthly_total_thb ?? rent.median + commute;
-        const source = rent.source.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const source = escapeHtml(rent.source);
         const snapshot = formatRentSnapshotDate(rent.updatedAt);
-        const label = isVerified ? source : `ค่าเช่าอ้างอิง (${source})`;
-        priceLine = `<div>${label} <strong>฿${rent.median.toLocaleString()}/ด.</strong>${snapshot ? ` · ${snapshot}` : ''}</div>`;
-        priceLine += `<div>${isDual ? 'เช่า + เดินทาง 2 คน' : 'เช่า + เดินทาง'} <strong>${isVerified ? '' : '~'}฿${total.toLocaleString()}/ด.</strong></div>`;
+        const label = isVerified
+          ? source
+          : lang === 'en'
+            ? `Ref. rent (${source})`
+            : `ค่าเช่าอ้างอิง (${source})`;
+        priceLine = `<div>${label} <strong>฿${rent.median.toLocaleString()}${lang === 'en' ? '/mo' : '/ด.'}</strong>${snapshot ? ` · ${snapshot}` : ''}</div>`;
+        priceLine += `<div>${
+          isDual
+            ? lang === 'en'
+              ? 'Rent + 2P fare'
+              : 'เช่า + เดินทาง 2 คน'
+            : lang === 'en'
+              ? 'Rent + commute'
+              : 'เช่า + เดินทาง'
+        } <strong>${isVerified ? '' : '~'}฿${total.toLocaleString()}${lang === 'en' ? '/mo' : '/ด.'}</strong></div>`;
         if (rent.min < rent.max) {
-          priceLine += `<div>ช่วงยอดรวม ฿${(rent.min + commute).toLocaleString()}–฿${(rent.max + commute).toLocaleString()}/ด.</div>`;
+          priceLine += `<div>${lang === 'en' ? 'Total range' : 'ช่วงยอดรวม'} ฿${(rent.min + commute).toLocaleString()}–฿${(rent.max + commute).toLocaleString()}${lang === 'en' ? '/mo' : '/ด.'}</div>`;
         }
       } else if (stBench) {
-        priceLine += `<div style="color:#0369a1">ค่าเช่าอ้างอิงรอบสถานี ฿${stBench.p25_monthly_thb.toLocaleString()}–฿${stBench.p75_monthly_thb.toLocaleString()} (${stBench.source})</div>`;
+        priceLine += `<div style="color:#0369a1">${lang === 'en' ? 'Area ref.' : 'ค่าเช่าอ้างอิงรอบสถานี'} ฿${stBench.p25_monthly_thb.toLocaleString()}–฿${stBench.p75_monthly_thb.toLocaleString()} (${escapeHtml(stBench.source)})</div>`;
       }
 
-      const marker = L.circleMarker([item.lat, item.lng], {
-        renderer,
-        radius: isSelected ? 9 : isCompared || isSaved ? 8 : isVerified ? 6.5 : isBuildingMarket ? 6 : 5,
-        color: isSelected
-          ? '#1e1b4b'
-          : isSaved
-            ? '#e11d48'
-            : isCompared
-              ? '#4f46e5'
-              : isVerified
-                ? '#059669'
-                : isBuildingMarket
-                  ? '#0d9488'
-                  : '#ffffff',
-        weight: isSelected || isCompared || isSaved ? 3 : 1.75,
-        fillColor: color,
-        fillOpacity: isSelected || isCompared || isSaved ? 1 : 0.88,
-      });
-
-      const titleText = getListingDisplayTitle(item, lang);
-      const stName = getStationDisplayName(item.origin_station, lang);
+      const titleText = escapeHtml(getListingDisplayTitle(item, lang));
+      const stName = escapeHtml(getStationDisplayName(item.origin_station, lang));
       const walkScoreLine = item.amenities
         ? `<div style="font-size:10px;color:#059669;font-weight:600;margin-top:1px">${
-            lang === 'en' ? `Walkability ${item.amenities.score}/100` : `คะแนนทำเล ${item.amenities.score}/100`
-          }${item.amenities.conv_m ? ` • 7-11/Shop ${item.amenities.conv_m}m` : ''}</div>`
+            lang === 'en'
+              ? `Walkability ${item.amenities.score}/100`
+              : `คะแนนทำเล ${item.amenities.score}/100`
+          }${item.amenities.conv_m ? ` • 7-11 ${item.amenities.conv_m}m` : ''}</div>`
         : '';
 
       const commuteSubLine = item.commute_b
         ? `<span style="color:#4338ca;font-weight:700">${lang === 'en' ? 'A' : 'งาน A'}: ${item.cost.one_way_minutes} ${lang === 'en' ? 'min' : 'น.'}</span> • <span style="color:#be123c;font-weight:700">${lang === 'en' ? 'B' : 'งาน B'}: ${item.commute_b.cost.one_way_minutes} ${lang === 'en' ? 'min' : 'น.'}</span>`
         : `${item.cost.one_way_minutes} ${lang === 'en' ? 'min/trip' : 'นาที/เที่ยว'} • ${isDirect ? walkLabel : `${opLabel} ${stName} (${walkLabel})`}`;
 
-      marker.bindTooltip(
-        `<div style="font-size:12px;line-height:1.4">
-          <div style="font-weight:700">${isSaved ? '❤️ ' : ''}${titleText}</div>
-          ${priceLine}
-          <div style="font-size:11px;color:#334155">${commuteSubLine}</div>
-          ${walkScoreLine}
-        </div>`,
-        { direction: 'top', offset: [0, -6] }
-      );
+      return `<div style="font-size:12px;line-height:1.4">
+        <div style="font-weight:700">${isSaved ? '❤️ ' : ''}${titleText}</div>
+        ${priceLine}
+        <div style="font-size:11px;color:#334155">${commuteSubLine}</div>
+        ${walkScoreLine}
+      </div>`;
+    };
 
+    const addCanvasDot = (item: ListingResult, compactOverflow = false) => {
+      const isSelected = item.id === selectedListingId;
+      const isCompared = compareSet.has(item.id);
+      const isSaved = savedIds.has(item.id);
+      const rent = getListingRentRange(item);
+      const isVerified = rent !== null && item.price_status === 'verified';
+      const isBuildingMarket = rent !== null && !isVerified;
+      const color = ZONE_HEX[item.zone_color] || '#475569';
+
+      const radius = compactOverflow
+        ? 4.25
+        : isSelected
+          ? 9.5
+          : isCompared || isSaved
+            ? 8
+            : isVerified
+              ? 6.5
+              : isBuildingMarket
+                ? 6
+                : 5;
+
+      const marker = L.circleMarker([item.lat, item.lng], {
+        renderer,
+        radius,
+        color: isSelected
+          ? '#1e1b4b'
+          : isSaved
+            ? '#e11d48'
+            : isCompared
+              ? '#4f46e5'
+              : compactOverflow
+                ? '#ffffff'
+                : isVerified
+                  ? '#059669'
+                  : isBuildingMarket
+                    ? '#0d9488'
+                    : '#ffffff',
+        weight: compactOverflow ? 1.25 : isSelected || isCompared || isSaved ? 3 : 1.75,
+        fillColor: color,
+        fillOpacity: compactOverflow ? 0.82 : isSelected || isCompared || isSaved ? 1 : 0.88,
+      });
+
+      marker.bindTooltip(buildListingTooltipHtml(item), { direction: 'top', offset: [0, -6] });
       marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
         onSelectListing(item);
       });
-
       marker.addTo(layer);
+    };
+
+    const addAirbnbPricePill = (item: ListingResult) => {
+      const isSelected = item.id === selectedListingId;
+      const isCompared = compareSet.has(item.id);
+      const isSaved = savedIds.has(item.id);
+      const color = ZONE_HEX[item.zone_color] || '#475569';
+      const pill = formatListingPricePill(item, lang);
+
+      const classes = ['bkk-price-pill'];
+      if (!pill.hasRent) classes.push('bkk-price-pill--fallback');
+      if (isSelected) classes.push('bkk-price-pill--selected');
+      else if (isSaved) classes.push('bkk-price-pill--saved');
+      else if (isCompared) classes.push('bkk-price-pill--compared');
+
+      const prefix = isSaved
+        ? `<span style="font-size:9.5px;line-height:1">❤️</span>`
+        : `<span class="bkk-price-pill-dot" style="background:${color}"></span>`;
+
+      const icon = L.divIcon({
+        className: 'bkk-price-pill-wrap',
+        html: `<div class="${classes.join(' ')}" data-listing-id="${item.id}">${prefix}<span>${pill.text}</span></div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+
+      const zIndexOffset = isSelected
+        ? 1050
+        : isSaved || isCompared
+          ? 770
+          : pill.hasRent
+            ? 680
+            : 620;
+
+      const marker = L.marker([item.lat, item.lng], {
+        icon,
+        zIndexOffset,
+      });
+
+      marker.bindTooltip(buildListingTooltipHtml(item), { direction: 'top', offset: [0, -14] });
+      marker.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        onSelectListing(item);
+      });
+      marker.addTo(layer);
+    };
+
+    const isClustered = shouldClusterListings(listings.length, mapViewport.zoom);
+
+    if (isClustered) {
+      const { clusters, singles } = clusterListingsByGrid(
+        listings,
+        mapViewport.zoom,
+        pinnedIds
+      );
+
+      for (const cl of clusters) {
+        const color = ZONE_HEX[cl.zoneColor] || '#10b981';
+        const stName = escapeHtml(getStationDisplayName(cl.topStation, lang));
+        const opLabel = OPERATOR_LABEL[cl.topStation.operator] || cl.topStation.operator;
+        const rentCompact = cl.medianRent > 0 ? formatCompactBaht(cl.medianRent) : '';
+        const showRent = pinMode === 'price' && Boolean(rentCompact);
+        const showTime = pinMode === 'time';
+
+        const pillHtml = showRent
+          ? `<div class="bkk-cluster-pill" style="--cluster-color:${color}" data-cluster-id="${cl.id}">
+              <span class="bkk-cluster-count">${cl.count}</span>
+              <span class="bkk-cluster-rent">~${rentCompact}</span>
+            </div>`
+          : showTime
+            ? `<div class="bkk-cluster-pill" style="--cluster-color:${color}" data-cluster-id="${cl.id}">
+                <span class="bkk-cluster-count">${cl.count}</span>
+                <span class="bkk-cluster-rent">${cl.medianMinutes}${lang === 'en' ? 'm' : 'น.'}</span>
+              </div>`
+            : `<div class="bkk-cluster-pill bkk-cluster-pill--compact" style="--cluster-color:${color}" data-cluster-id="${cl.id}">
+                <span class="bkk-cluster-count">${cl.count}</span>
+              </div>`;
+
+        const clusterMarker = L.marker([cl.lat, cl.lng], {
+          icon: L.divIcon({
+            className: 'bkk-price-pill-wrap',
+            html: pillHtml,
+            iconSize: [0, 0],
+            iconAnchor: [0, 0],
+          }),
+          zIndexOffset: 700,
+        });
+
+        const rentSummary =
+          cl.medianRent > 0
+            ? `<div>${lang === 'en' ? 'Median rent' : 'ค่าเช่ากลาง'} <strong>~฿${cl.medianRent.toLocaleString()}${lang === 'en' ? '/mo' : '/ด.'}</strong></div>`
+            : '';
+
+        clusterMarker.bindTooltip(
+          `<div style="font-size:12px;line-height:1.4">
+            <div style="font-weight:700">${cl.count} ${lang === 'en' ? 'places' : 'ที่พัก'} · ${opLabel} ${stName}</div>
+            ${rentSummary}
+            <div style="font-size:11px;color:#334155">${
+              lang === 'en'
+                ? `Fastest ${cl.minMinutes} min · Median ${cl.medianMinutes} min`
+                : `เร็วสุด ${cl.minMinutes} นาที · เฉลี่ย ${cl.medianMinutes} นาที`
+            }</div>
+            <div style="margin-top:2px;font-size:10px;color:#4f46e5;font-weight:600">${
+              lang === 'en' ? 'Click to zoom in & view individual prices' : 'คลิกเพื่อซูมดูป้ายราคารายตึก'
+            }</div>
+          </div>`,
+          { direction: 'top', offset: [0, -14] }
+        );
+
+        clusterMarker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          const spanLat = cl.bounds.maxLat - cl.bounds.minLat;
+          const spanLng = cl.bounds.maxLng - cl.bounds.minLng;
+          const targetZoom = Math.max(map.getZoom() + 2, 14);
+          if (spanLat > 0.002 || spanLng > 0.002) {
+            map.fitBounds(
+              [
+                [cl.bounds.minLat, cl.bounds.minLng],
+                [cl.bounds.maxLat, cl.bounds.maxLng],
+              ],
+              { padding: [64, 64], maxZoom: Math.max(targetZoom, 15), animate: true, duration: 0.45 }
+            );
+          } else {
+            map.flyTo([cl.lat, cl.lng], Math.max(targetZoom, 15), { animate: true, duration: 0.45 });
+          }
+        });
+
+        clusterMarker.addTo(layer);
+      }
+
+      // Render unclustered singles & pinned listings prominently
+      for (const item of singles) {
+        if (pinMode === 'price' || item.id === selectedListingId) {
+          addAirbnbPricePill(item);
+        } else {
+          addCanvasDot(item, false);
+        }
+      }
+      return;
     }
-  }, [listings, selectedListingId, compareIds, savedIds, onSelectListing, lang]);
+
+    if (pinMode === 'price') {
+      const { pills, overflowDots } = selectVisiblePricePills(
+        listings,
+        mapViewport.zoom,
+        mapViewport.bounds,
+        selectedListingId,
+        savedIds,
+        compareSet,
+        85
+      );
+      // Draw crowded overflow dots underneath first so clean pills sit crisply on top
+      for (const item of overflowDots) {
+        addCanvasDot(item, true);
+      }
+      for (const item of pills) {
+        addAirbnbPricePill(item);
+      }
+    } else {
+      // Pure 60fps commute-zone dots (draw selected/saved/compared last so they sit on top)
+      const regular: ListingResult[] = [];
+      const highlighted: ListingResult[] = [];
+      for (const item of listings) {
+        if (pinnedIds.has(item.id)) highlighted.push(item);
+        else regular.push(item);
+      }
+      for (const item of regular) addCanvasDot(item, false);
+      for (const item of highlighted) addCanvasDot(item, false);
+    }
+  }, [
+    listings,
+    selectedListingId,
+    compareIds,
+    savedIds,
+    onSelectListing,
+    lang,
+    pinMode,
+    mapViewport.zoom,
+    mapViewport.bounds,
+  ]);
+
+  // Draw walkable radius rings (500m & walkMaxM) + real OSM nearby POI pins around selected building
+  useEffect(() => {
+    const layer = selectedContextLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+
+    if (!selectedListingId || !showWalkContext) return;
+    const selected = listings.find((l) => l.id === selectedListingId);
+    if (!selected) return;
+
+    const addRadiusRing = (
+      radiusM: number,
+      color: string,
+      fillOpacity: number,
+      dashArray: string,
+      label: string
+    ) => {
+      L.circle([selected.lat, selected.lng], {
+        radius: radiusM,
+        color,
+        weight: 1.75,
+        opacity: 0.72,
+        dashArray,
+        fillColor: color,
+        fillOpacity,
+        interactive: false,
+      }).addTo(layer);
+
+      const labelLat = selected.lat + radiusM / 111320;
+      L.marker([labelLat, selected.lng], {
+        icon: L.divIcon({
+          className: 'bkk-price-pill-wrap',
+          html: `<div class="bkk-radius-label" data-walk-ring="${radiusM}">${label}</div>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        }),
+        interactive: false,
+        zIndexOffset: 520,
+      }).addTo(layer);
+    };
+
+    // Inner comfortable 500m (~6 min walk) ring
+    addRadiusRing(
+      500,
+      '#10b981',
+      0.06,
+      '6, 5',
+      lang === 'en' ? '500m · ~6 min walk' : 'เดิน 500 ม. (~6 น.)'
+    );
+
+    // Outer user walkMaxM ring (if different from 500m)
+    if (walkMaxM >= 400 && Math.abs(walkMaxM - 500) >= 100) {
+      const approxMin = Math.max(4, Math.round(walkMaxM / 78));
+      addRadiusRing(
+        walkMaxM,
+        '#6366f1',
+        0.025,
+        '4, 6',
+        lang === 'en' ? `${walkMaxM}m · ~${approxMin} min` : `${walkMaxM} ม. (~${approxMin} น.)`
+      );
+    }
+
+    // Real nearby OpenStreetMap POI markers (7-11, Supermarket, Mall, Park, Hospital)
+    const am = selected.amenities;
+    if (!am) return;
+
+    const poiSpecs: Array<{
+      key: string;
+      emoji: string;
+      color: string;
+      catTH: string;
+      catEN: string;
+      distM?: number;
+      lat?: number;
+      lng?: number;
+      nameTH?: string;
+      nameEN?: string;
+      maxShowM: number;
+    }> = [
+      {
+        key: 'conv',
+        emoji: '🏪',
+        color: '#059669',
+        catTH: 'ร้านสะดวกซื้อ',
+        catEN: 'Convenience',
+        distM: am.conv_m,
+        lat: am.conv_lat,
+        lng: am.conv_lng,
+        nameTH: am.conv_th,
+        nameEN: am.conv_en,
+        maxShowM: 900,
+      },
+      {
+        key: 'super',
+        emoji: '🛒',
+        color: '#0284c7',
+        catTH: 'ซูเปอร์มาร์เก็ต',
+        catEN: 'Supermarket',
+        distM: am.super_m,
+        lat: am.super_lat,
+        lng: am.super_lng,
+        nameTH: am.super_th,
+        nameEN: am.super_en,
+        maxShowM: 1400,
+      },
+      {
+        key: 'mall',
+        emoji: '🛍️',
+        color: '#7c3aed',
+        catTH: 'ห้างสรรพสินค้า',
+        catEN: 'Mall',
+        distM: am.mall_m,
+        lat: am.mall_lat,
+        lng: am.mall_lng,
+        nameTH: am.mall_th,
+        nameEN: am.mall_en,
+        maxShowM: 2000,
+      },
+      {
+        key: 'park',
+        emoji: '🌳',
+        color: '#16a34a',
+        catTH: 'สวนสาธารณะ',
+        catEN: 'Park',
+        distM: am.park_m,
+        lat: am.park_lat,
+        lng: am.park_lng,
+        nameTH: am.park_th,
+        nameEN: am.park_en,
+        maxShowM: 1800,
+      },
+      {
+        key: 'hosp',
+        emoji: '🏥',
+        color: '#e11d48',
+        catTH: 'โรงพยาบาล',
+        catEN: 'Hospital',
+        distM: am.hosp_m,
+        lat: am.hosp_lat,
+        lng: am.hosp_lng,
+        nameTH: am.hosp_th,
+        nameEN: am.hosp_en,
+        maxShowM: 2200,
+      },
+    ];
+
+    for (const poi of poiSpecs) {
+      if (!poi.distM || !poi.lat || !poi.lng || poi.distM > poi.maxShowM) continue;
+      const fullName =
+        pickText(lang, poi.nameTH, poi.nameEN) || (lang === 'en' ? poi.catEN : poi.catTH);
+      const shortName = escapeHtml(shortPoiLabel(fullName, 14));
+      const distText =
+        poi.distM >= 1000
+          ? `${(poi.distM / 1000).toFixed(1)} ${lang === 'en' ? 'km' : 'กม.'}`
+          : `${poi.distM} ${lang === 'en' ? 'm' : 'ม.'}`;
+
+      L.polyline(
+        [
+          [selected.lat, selected.lng],
+          [poi.lat, poi.lng],
+        ],
+        {
+          color: poi.color,
+          weight: 1.5,
+          opacity: 0.42,
+          dashArray: '3, 5',
+          interactive: false,
+        }
+      ).addTo(layer);
+
+      const poiMarker = L.marker([poi.lat, poi.lng], {
+        icon: L.divIcon({
+          className: 'bkk-price-pill-wrap',
+          html: `<div class="bkk-poi-pin" style="--poi-color:${poi.color}" data-poi-kind="${poi.key}"><span>${poi.emoji}</span><span>${shortName}</span></div>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        }),
+        zIndexOffset: 650,
+      });
+
+      poiMarker.bindTooltip(
+        `<div style="font-size:11.5px;line-height:1.35">
+          <div style="font-weight:700">${poi.emoji} ${escapeHtml(fullName)}</div>
+          <div style="color:#475569">${lang === 'en' ? poi.catEN : poi.catTH} · ${lang === 'en' ? `~${distText} walk` : `เดิน ~${distText}`}</div>
+        </div>`,
+        { direction: 'top', offset: [0, -12] }
+      );
+      poiMarker.addTo(layer);
+    }
+  }, [selectedListingId, listings, showWalkContext, walkMaxM, lang]);
 
   // Draw highlighted multi-color transit route(s) for the currently selected listing (supports Dual A + B!)
   useEffect(() => {
@@ -1133,6 +1600,40 @@ export function CommuteMap({
             </button>
 
             <div className="flex items-center gap-1.5">
+              {/* Airbnb-style Map Pin Display Mode Switcher */}
+              <div
+                role="group"
+                aria-label={t('รูปแบบหมุดบนแผนที่', 'Map pin style')}
+                className="inline-flex items-center rounded-full border border-slate-200/90 bg-slate-100/90 p-0.5 text-[10.5px] font-bold"
+              >
+                <button
+                  type="button"
+                  aria-pressed={pinMode === 'price'}
+                  onClick={() => setPinMode('price')}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
+                    pinMode === 'price'
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Tag className="h-2.5 w-2.5" />
+                  <span>{t('ป้ายราคา', 'Prices')}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={pinMode === 'time'}
+                  onClick={() => setPinMode('time')}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
+                    pinMode === 'time'
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <CircleDot className="h-2.5 w-2.5" />
+                  <span>{t('จุดเวลา', 'Time')}</span>
+                </button>
+              </div>
+
               {loading ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -1360,6 +1861,8 @@ export function CommuteMap({
               isSaved={savedIds.has(picked.id)}
               isCompared={isCompared}
               canCompareMore={compareIds.length < 3 || isCompared}
+              showWalkContext={showWalkContext}
+              onToggleWalkContext={() => setShowWalkContext((prev) => !prev)}
               onToggleSave={onToggleSave}
               onToggleCompare={onToggleCompare}
               onClose={onClearSelectedListing}

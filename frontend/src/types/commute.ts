@@ -157,19 +157,29 @@ export interface BuildingAmenities {
   conv_m?: number;
   conv_th?: string;
   conv_en?: string;
+  conv_lat?: number;
+  conv_lng?: number;
   conv_500m?: number;
   super_m?: number;
   super_th?: string;
   super_en?: string;
+  super_lat?: number;
+  super_lng?: number;
   mall_m?: number;
   mall_th?: string;
   mall_en?: string;
+  mall_lat?: number;
+  mall_lng?: number;
   park_m?: number;
   park_th?: string;
   park_en?: string;
+  park_lat?: number;
+  park_lng?: number;
   hosp_m?: number;
   hosp_th?: string;
   hosp_en?: string;
+  hosp_lat?: number;
+  hosp_lng?: number;
 }
 
 export type PriceTier = 'verified' | 'portal_building' | 'market_har' | 'market_kaggle' | 'none';
