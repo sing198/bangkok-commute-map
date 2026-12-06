@@ -50,7 +50,6 @@ interface CommuteMapProps {
   onToggleFilterByHighlightedLines: () => void;
   selectedStationId: string | null;
   reachableStations: ReachableStation[];
-  allSearchListings: ListingResult[];
   listings: ListingResult[];
   selectedListingId: string | null;
   onSelectListing: (listing: ListingResult) => void;
@@ -90,7 +89,6 @@ export function CommuteMap({
   onToggleFilterByHighlightedLines,
   selectedStationId,
   reachableStations,
-  allSearchListings,
   listings,
   selectedListingId,
   onSelectListing,
@@ -622,7 +620,9 @@ export function CommuteMap({
         : item.home_access.distance_source === 'osrm_foot'
           ? `เดินตามถนน ${item.home_access.distance_m} ม.`
           : `~${item.home_access.distance_m} ม.`;
-      const estTotal = estRent + item.cost.monthly_commute_thb;
+      const monthlyTotal = item.monthly_total_thb ?? (
+        isVerified ? item.cost.true_monthly_cost_thb : estRent + item.cost.monthly_commute_thb
+      );
       const buildingRentText =
         item.price_tier === 'portal_building' && item.price_source === 'RentHub' && estMin > 0 && estMax > estMin
           ? `฿${estMin.toLocaleString()}–฿${estMax.toLocaleString()}/ด.`
@@ -634,9 +634,9 @@ export function CommuteMap({
             ? 'HAR'
             : 'Kaggle';
       const priceLine = isVerified
-        ? `<div>รวมจริง <strong>฿${item.cost.true_monthly_cost_thb.toLocaleString()}/ด.</strong> <span style="color:#047857;font-weight:700">(เช่าจริง ฿${item.monthly_rent_thb.toLocaleString()})</span></div>`
+        ? `<div>เช่า + เดินทาง <strong>฿${monthlyTotal.toLocaleString()}/ด.</strong> <span style="color:#047857;font-weight:700">(ผู้เช่ายืนยัน ฿${item.monthly_rent_thb.toLocaleString()})</span></div>`
         : isBuildingMarket
-          ? `<div>เช่าจริง (${buildingSrcLabel}) <strong style="color:#0f766e">${buildingRentText}</strong> <span style="color:#4338ca">(รวม ~฿${estTotal.toLocaleString()})</span></div>`
+          ? `<div>ค่าเช่าอ้างอิง (${buildingSrcLabel}) <strong style="color:#0f766e">${buildingRentText}</strong> <span style="color:#4338ca">(เช่า + เดินทาง ~฿${monthlyTotal.toLocaleString()}/ด.)</span></div>`
           : stBench
             ? `<div>ค่าเดินทางจริง <strong>฿${item.cost.monthly_commute_thb.toLocaleString()}/ด.</strong> • <span style="color:#0369a1">รอบสถานี ฿${stBench.p25_monthly_thb.toLocaleString()}–฿${stBench.p75_monthly_thb.toLocaleString()} (${stBench.source})</span></div>`
             : `<div>ค่าเดินทางจริง <strong>฿${item.cost.monthly_commute_thb.toLocaleString()}/ด.</strong> <span style="color:#64748b">(กดการ์ดเพื่อเช็กราคาห้องจริง ↗)</span></div>`;
@@ -1135,7 +1135,7 @@ export function CommuteMap({
           lineKey={inspectedLine}
           allStations={allStations}
           reachableStations={reachableStations}
-          allListings={allSearchListings}
+          allListings={listings}
           selectedStationId={selectedStationId}
           filterOnly={filterByHighlightedLines && highlightedSet.has(inspectedLine)}
           onToggleFilterOnly={onToggleFilterByHighlightedLines}

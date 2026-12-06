@@ -152,6 +152,7 @@ export interface ListingResult {
   district: string;
   monthly_rent_thb: number; // >0 ONLY when price_status === 'verified'
   estimated_rent_thb?: number;
+  monthly_total_thb?: number; // Building rent (verified or market median) plus commute
   estimated_rent_min_thb?: number;
   estimated_rent_max_thb?: number;
   price_source?: string;
@@ -187,7 +188,10 @@ export interface OfficePoint {
 
 export interface SearchFilters {
   maxMinutes: number;
+  maxRent: number;
+  maxTotalBudget: number; // 0 = unlimited; monthly rent + commute in THB
   maxCommuteBudget: number; // 0 = unlimited; factual monthly rail+feeder budget in THB
+  propertyType: PropertyTypeFilter;
   verifiedOnly: boolean;
   workdays: number;
   walkMaxM: number;
@@ -198,7 +202,11 @@ export interface SearchResponse {
   params: {
     max_minutes: number;
     max_budget: number;
+    max_rent?: number;
+    max_total_budget?: number;
     max_commute_budget: number;
+    property_type?: '' | Exclude<PropertyTypeFilter, 'all'>;
+    origin_lines?: string[];
     verified_only: boolean;
     workdays: number;
     walk_max_m: number;

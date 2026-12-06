@@ -34,12 +34,16 @@ export async function fetchTransitNetwork(): Promise<TransitNetworkResponse> {
 export async function searchCommute(
   office: OfficePoint,
   filters: SearchFilters,
-  sort: SortMode = 'time'
+  sort: SortMode,
+  originLines: string,
+  signal: AbortSignal
 ): Promise<{ data: SearchResponse; telemetry: TelemetryInfo }> {
   const qs = new URLSearchParams({
     lat: office.lat.toFixed(5),
     lng: office.lng.toFixed(5),
     max_minutes: String(filters.maxMinutes),
+    max_rent: String(filters.maxRent),
+    max_total_budget: String(filters.maxTotalBudget),
     max_commute_budget: String(filters.maxCommuteBudget),
     verified_only: filters.verifiedOnly ? 'true' : 'false',
     workdays: String(filters.workdays),
@@ -47,8 +51,10 @@ export async function searchCommute(
     sort,
     limit: '1200',
   });
+  if (filters.propertyType !== 'all') qs.set('property_type', filters.propertyType);
+  if (originLines) qs.set('origin_lines', originLines);
 
-  const res = await fetch(`${API_BASE}/api/commute/search?${qs.toString()}`);
+  const res = await fetch(`${API_BASE}/api/commute/search?${qs.toString()}`, { signal });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Search failed (${res.status})`);

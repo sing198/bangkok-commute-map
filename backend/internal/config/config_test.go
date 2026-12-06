@@ -40,6 +40,7 @@ func TestNormalizeRedisURL(t *testing.T) {
 }
 
 func TestLoadCustomPrefixUpstashRest(t *testing.T) {
+	t.Setenv("REDIS_ADDR", "")
 	t.Setenv("REDIS_URL", "")
 	t.Setenv("KV_URL", "")
 	t.Setenv("UPSTASH_REDIS_URL", "")

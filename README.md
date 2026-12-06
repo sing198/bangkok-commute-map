@@ -59,6 +59,8 @@ flowchart LR
 $$\text{TrueMonthlyCost} = \text{MonthlyRent} + (\text{OneWayFare} + \text{OneWayFeeder}) \times 2 \times \text{Workdays}$$
 $$\text{MonthlyCommuteHours} = \frac{\text{OneWayMinutes} \times 2 \times \text{Workdays}}{60}$$
 
+ตั้งงบรวมต่อเดือนจากค่าเช่าที่ผู้เช่ายืนยันหรือราคากลางรายตึก บวกค่าเดินทางตามจำนวนวันเข้าออฟฟิศ ตัวกรองงบรวมใช้กับที่พักที่มีข้อมูลค่าเช่ารายตึก และค่ารวมจากราคากลางจะแสดงเป็นค่าประมาณ
+
 ### 5. Upstash Redis Caching + Observability
 - **Coordinate Quantization**: ปัดพิกัดหมุดออฟฟิศเป็นทศนิยม 3 ตำแหน่ง (~100 ม.) เพื่อให้จุดใกล้กันแชร์แคชได้ (TTL 15 นาที) พร้อมปักหมุด Vercel Services `sin1` (สิงคโปร์) คู่กับ Supabase PostGIS & Upstash Redis
 - **Visible Proof**: แนบ HTTP headers `X-Cache: HIT|MISS` และ `X-Query-Time-Ms` แสดงผลสดใน UI
@@ -73,10 +75,12 @@ $$\text{MonthlyCommuteHours} = \frac{\text{OneWayMinutes} \times 2 \times \text{
 | `GET` | `/api/health` | เช็กสถานะ API, PostGIS version และ Redis |
 | `GET` | `/api/presets` | รายชื่อออฟฟิศยอดฮิต 6 ย่าน (อโศก, สยาม, สีลม, พระราม 9, อารีย์, วัน แบงค็อก) |
 | `GET` | `/api/transit/network` | ข้อมูลโครงข่ายรถไฟฟ้าครบ 192 สถานี และเส้นเชื่อมแยกสาย สำหรับค้นหาสถานีและไฮไลท์สีเส้นทางบนแผนที่ |
-| `GET` | `/api/commute/search` | ค้นหาสถานีที่ถึงทันเวลาพร้อมสีโซน และที่พักเรียงตาม `time`, `commute_cost` หรือ `true_cost` พร้อมตัวกรอง `max_commute_budget` / `verified_only` (`X-Cache` + `X-Query-Time-Ms`) |
+| `GET` | `/api/commute/search` | ค้นหาสถานีที่ถึงทันเวลาและที่พักเรียงตาม `time`, `commute_cost` หรือ `true_cost` พร้อมตัวกรองงบและประเภทที่พัก (`X-Cache` + `X-Query-Time-Ms`) |
 | `POST` | `/api/commute/compare` | เปรียบเทียบ 2–3 ที่พักข้างกัน พร้อมสรุปส่วนต่างค่าเดินทาง ค่าครองชีพรวม และชั่วโมงเดินทางต่อเดือน |
 | `GET` | `/api/listings/:id/price-reports` | ดูรายงานราคาเช่าจริงจากผู้ใช้และค่ามัธยฐานของที่พักนั้น |
 | `POST` | `/api/listings/:id/price-reports` | ส่งรายงานราคาเช่าจริงพร้อมลิงก์อ้างอิง (rate limit ต่อ IP-hash + outlier detection + ล้างแคชอัตโนมัติ) |
+
+ตัวกรอง `max_total_budget` (บาท/เดือน), `max_rent`, `property_type` (`condo` หรือ `apartment`) และ `origin_lines` (รหัสสายรถไฟฟ้าฝั่งที่พักคั่นด้วยจุลภาค เช่น `BTS_SUK,MRT_BL`) ทำงานก่อนจำกัดผลลัพธ์ ใช้ร่วมกับ `max_commute_budget` และ `verified_only` ได้ ฟิลด์ `monthly_total_thb` แสดงค่าเช่าบวกค่าเดินทางเมื่อมีราคาเช่ารายตึก
 
 ---
 

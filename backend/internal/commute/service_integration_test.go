@@ -3,6 +3,7 @@ package commute
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,6 +123,9 @@ func TestBuildListingResult_PriceTiers(t *testing.T) {
 	if zoneRes.StationRentBenchmark == nil || zoneRes.StationRentBenchmark.Source != "RentHub" || zoneRes.StationRentBenchmark.MedianMonthlyTHB != 5500 {
 		t.Fatalf("expected apartment to receive RentHub apartment benchmark, got %+v", zoneRes.StationRentBenchmark)
 	}
+	if zoneRes.MonthlyTotalTHB != 0 {
+		t.Errorf("station-only benchmark produced a building total: %d", zoneRes.MonthlyTotalTHB)
+	}
 
 	// 2. Exact RentHub building match (e.g. Sirima Mansion ฿2,500–฿3,700)
 	portalBP := &BuildingPortalPrice{
@@ -131,6 +135,9 @@ func TestBuildListingResult_PriceTiers(t *testing.T) {
 	portalRes := buildListingResult(zoneRec, stOpt, st, office, 22, 800, portalBP)
 	if portalRes.PriceTier != "portal_building" || portalRes.EstimatedRentMinTHB != 2500 || portalRes.EstimatedRentMaxTHB != 3700 || portalRes.PriceSource != "RentHub" {
 		t.Fatalf("expected portal_building RentHub 2500-3700, got %+v", portalRes)
+	}
+	if want := portalBP.MedianRentTHB + portalRes.Cost.MonthlyCommuteTHB; portalRes.MonthlyTotalTHB != want {
+		t.Errorf("market total = %d, want rent median plus commute (%d)", portalRes.MonthlyTotalTHB, want)
 	}
 
 	// 3. Exact building-matched HAR market data tier
@@ -165,6 +172,51 @@ func TestBuildListingResult_PriceTiers(t *testing.T) {
 	verRes := buildListingResult(verRec, stOpt, st, office, 22, 800, portalBP)
 	if verRes.PriceTier != "verified" || verRes.PriceStatus != "verified" || verRes.MonthlyRentTHB != 14500 {
 		t.Fatalf("expected verified tier with 14500 verified rent, got %+v", verRes)
+	}
+	if want := verRec.VerifiedRentMedianTHB + verRes.Cost.MonthlyCommuteTHB; verRes.MonthlyTotalTHB != want {
+		t.Errorf("verified total = %d, want verified rent plus commute (%d)", verRes.MonthlyTotalTHB, want)
+	}
+}
+
+func TestSortListings_TotalCostAcrossRentSources(t *testing.T) {
+	listings := []ListingResult{
+		{ID: "unknown", PriceStatus: "unverified"},
+		{ID: "verified", PriceStatus: "verified", MonthlyTotalTHB: 6500},
+		{ID: "market", PriceStatus: "unverified", MonthlyTotalTHB: 4800},
+	}
+
+	sortListings(listings, "true_cost")
+
+	for i, want := range []string{"market", "verified", "unknown"} {
+		if listings[i].ID != want {
+			t.Errorf("listing %d = %q, want %q", i, listings[i].ID, want)
+		}
+	}
+}
+
+func TestMatchesSearchFilters_InclusiveBudgetRequiresBuildingPrice(t *testing.T) {
+	params := NormalizeParams(SearchParams{
+		MaxRent: 4000, MaxTotalBudget: 8600, PropertyType: "apartment", OriginLines: []string{"MRT_PK"},
+	})
+	market := ListingResult{
+		PropertyType: "apartment", EstimatedRentMinTHB: 4000, EstimatedRentTHB: 8000, MonthlyTotalTHB: 8600,
+		OriginStation: transit.Station{LineCode: "MRT_PK_MTT"},
+	}
+	if !matchesSearchFilters(market, params) {
+		t.Fatal("expected the branch listing to fit the exact market floor and total caps")
+	}
+	params.MaxTotalBudget--
+	if matchesSearchFilters(market, params) {
+		t.Error("a total exceeding the cap by one baht must be excluded")
+	}
+
+	params.MaxRent = 0
+	unknown := ListingResult{
+		PropertyType: market.PropertyType, OriginStation: market.OriginStation,
+		StationRentBenchmark: &StationRentBenchmark{MedianMonthlyTHB: 3000},
+	}
+	if matchesSearchFilters(unknown, params) {
+		t.Error("a station benchmark alone cannot qualify a listing for a total budget")
 	}
 }
 
@@ -277,6 +329,30 @@ func TestQuantizedCacheKey_NearbyPointsShareKey(t *testing.T) {
 	}
 }
 
+func TestQuantizedCacheKey_SeparatesSearchFilters(t *testing.T) {
+	base := SearchParams{Lat: 13.7367, Lng: 100.5603}
+	key := func(params SearchParams) string {
+		return QuantizedCacheKey(NormalizeParams(params))
+	}
+	for label, params := range map[string]SearchParams{
+		"rent cap":      {Lat: base.Lat, Lng: base.Lng, MaxRent: 9000},
+		"total cap":     {Lat: base.Lat, Lng: base.Lng, MaxTotalBudget: 14000},
+		"property type": {Lat: base.Lat, Lng: base.Lng, PropertyType: "apartment"},
+		"origin line":   {Lat: base.Lat, Lng: base.Lng, OriginLines: []string{"MRT_PK"}},
+	} {
+		if key(params) == key(base) {
+			t.Errorf("changing %s must change the cache key", label)
+		}
+	}
+	canonical := base
+	canonical.OriginLines = []string{"BTS_SUK", "MRT_PK"}
+	alias := base
+	alias.OriginLines = []string{"MRT_PK_MTT", "BTS_SUK", "BTS_SUK"}
+	if key(canonical) != key(alias) {
+		t.Error("equivalent origin line sets must share a cache key")
+	}
+}
+
 func TestZoneColorForMinutes(t *testing.T) {
 	cases := map[int]string{
 		10: "green",
@@ -358,11 +434,11 @@ func TestPostGISIntegration_SearchAndCompare(t *testing.T) {
 		t.Fatalf("expected at least 2 matching listings, got %d", len(resp.Listings))
 	}
 
-	// Verify listings are sorted by TrueMonthlyCostTHB ascending.
+	// The default search ranks listings by one-way commute time.
 	for i := 1; i < len(resp.Listings); i++ {
-		if resp.Listings[i].Cost.TrueMonthlyCostTHB < resp.Listings[i-1].Cost.TrueMonthlyCostTHB {
-			t.Errorf("listings not sorted by TrueMonthlyCostTHB at index %d: %d < %d",
-				i, resp.Listings[i].Cost.TrueMonthlyCostTHB, resp.Listings[i-1].Cost.TrueMonthlyCostTHB)
+		if resp.Listings[i].Cost.OneWayMinutes < resp.Listings[i-1].Cost.OneWayMinutes {
+			t.Errorf("listings not sorted by commute minutes at index %d: %d < %d",
+				i, resp.Listings[i].Cost.OneWayMinutes, resp.Listings[i-1].Cost.OneWayMinutes)
 		}
 	}
 
@@ -395,5 +471,78 @@ func TestPostGISIntegration_SearchAndCompare(t *testing.T) {
 	}
 	if compareResp.Summary.LowestTrueCostID == "" || compareResp.Summary.FastestCommuteID == "" {
 		t.Errorf("expected non-empty compare summary IDs, got %+v", compareResp.Summary)
+	}
+}
+
+func TestPostGISIntegration_SearchFiltersBeforeLimit(t *testing.T) {
+	cfg := config.Load()
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		if os.Getenv("REQUIRE_DB_TESTS") == "1" {
+			t.Fatalf("database required but unavailable: %v", err)
+		}
+		t.Skipf("skipping PostGIS integration test (DB unavailable: %v)", err)
+	}
+	defer pool.Close()
+
+	repo := NewRepository(pool)
+	graph, err := repo.LoadTransitGraph(ctx)
+	if err != nil {
+		t.Fatalf("LoadTransitGraph failed: %v", err)
+	}
+	if len(graph.AllStations()) < 70 {
+		t.Skipf("database not seeded yet (found %d stations); run `make seed` first", len(graph.AllStations()))
+	}
+	svc := NewService(repo, graph, nil)
+	search := func(params SearchParams) SearchResponse {
+		t.Helper()
+		resp, _, err := svc.Search(ctx, params)
+		if err != nil {
+			t.Fatalf("Search failed: %v", err)
+		}
+		return resp
+	}
+
+	params := SearchParams{Lat: 13.7367, Lng: 100.5603, MaxMinutes: 35, Limit: maxSearchLimit}
+	unfiltered := search(params)
+	if len(unfiltered.Listings) < 2 {
+		t.Fatalf("expected several candidates around Asok, got %d", len(unfiltered.Listings))
+	}
+	first := unfiltered.Listings[0]
+	index := slices.IndexFunc(unfiltered.Listings[1:], func(item ListingResult) bool {
+		return item.PropertyType != first.PropertyType && item.OriginStation.LineCode != first.OriginStation.LineCode &&
+			item.PriceTier == "portal_building" && item.EstimatedRentMinTHB > 0 && item.MonthlyTotalTHB > 0
+	})
+	if index < 0 {
+		t.Fatal("expected a priced candidate on a different property type and line than the first result")
+	}
+	target := unfiltered.Listings[index+1]
+	params.PropertyType = target.PropertyType
+	targetLine := normalizeOriginLine(target.OriginStation.LineCode)
+	params.OriginLines = []string{targetLine}
+	params.MaxRent = target.EstimatedRentMinTHB
+	params.MaxTotalBudget = target.MonthlyTotalTHB
+
+	filtered := search(params)
+	if !slices.ContainsFunc(filtered.Listings, func(item ListingResult) bool { return item.ID == target.ID }) {
+		t.Fatalf("expected target %s to fit its exact rent and total caps", target.ID)
+	}
+	for _, item := range filtered.Listings {
+		if item.PropertyType != target.PropertyType || normalizeOriginLine(item.OriginStation.LineCode) != targetLine {
+			t.Errorf("listing %s did not match the requested type and line", item.ID)
+		}
+		if item.MonthlyTotalTHB <= 0 || item.MonthlyTotalTHB > params.MaxTotalBudget {
+			t.Errorf("listing %s has total %d outside the cap %d", item.ID, item.MonthlyTotalTHB, params.MaxTotalBudget)
+		}
+	}
+
+	params.Limit = 1
+	limited := search(params)
+	if len(limited.Listings) != 1 || limited.ReturnedListingsCount != 1 || limited.Listings[0].ID != filtered.Listings[0].ID {
+		t.Fatalf("expected first matching listing after limiting results, got %+v", limited.Listings)
+	}
+	if limited.TotalListingsCount != filtered.TotalListingsCount || limited.TotalListingsCount >= unfiltered.TotalListingsCount {
+		t.Errorf("expected filtered count %d at either limit, got %d (unfiltered %d)", filtered.TotalListingsCount, limited.TotalListingsCount, unfiltered.TotalListingsCount)
 	}
 }

@@ -16,7 +16,6 @@ import type { PlaceResult } from '../api/places';
 import {
   type NearestStation,
   type OfficePreset,
-  type PropertyTypeFilter,
   type SearchFilters,
   type Station,
   type TelemetryInfo,
@@ -35,10 +34,6 @@ interface FilterSidebarProps {
   onSelectStation: (station: Station) => void;
   filters: SearchFilters;
   onChangeFilters: (next: SearchFilters) => void;
-  propertyTypeFilter: PropertyTypeFilter;
-  onChangePropertyTypeFilter: (next: PropertyTypeFilter) => void;
-  maxRentFilter: number;
-  onChangeMaxRentFilter: (next: number) => void;
   onResetFilters: () => void;
   hasActiveFilters: boolean;
   nearestStations: NearestStation[];
@@ -46,6 +41,7 @@ interface FilterSidebarProps {
   listingCount: number;
   telemetry: TelemetryInfo | null;
   loading: boolean;
+  searchFailed: boolean;
 }
 
 const WORKDAY_OPTIONS = [
@@ -65,10 +61,6 @@ export function FilterSidebar({
   onSelectStation,
   filters,
   onChangeFilters,
-  propertyTypeFilter,
-  onChangePropertyTypeFilter,
-  maxRentFilter,
-  onChangeMaxRentFilter,
   onResetFilters,
   hasActiveFilters,
   nearestStations,
@@ -76,6 +68,7 @@ export function FilterSidebar({
   listingCount,
   telemetry,
   loading,
+  searchFailed,
 }: FilterSidebarProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
@@ -196,7 +189,7 @@ export function FilterSidebar({
 
         <hr className="border-slate-100" />
 
-        {/* Step 2: Property Type & Max Rent */}
+        {/* Step 2: Property Type & Budgets */}
         <section className="space-y-4">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
             2. ที่พักและงบประมาณ
@@ -215,12 +208,15 @@ export function FilterSidebar({
                   { value: 'apartment', label: 'อพาร์ตเมนต์' },
                 ] as const
               ).map((opt) => {
-                const active = propertyTypeFilter === opt.value;
+                const active = filters.propertyType === opt.value;
                 return (
                   <button
                     key={opt.value}
                     type="button"
-                    onClick={() => onChangePropertyTypeFilter(opt.value)}
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (!active) onChangeFilters({ ...filters, propertyType: opt.value });
+                    }}
                     className={`rounded-lg py-1.5 text-xs font-semibold transition ${
                       active
                         ? 'bg-white text-indigo-700 shadow-xs'
@@ -235,28 +231,67 @@ export function FilterSidebar({
           </div>
 
           <div>
+            <label
+              htmlFor="max-total-budget"
+              className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+            >
+              <Wallet className="h-3.5 w-3.5 text-teal-600" />
+              งบรวมค่าเช่าและค่าเดินทาง
+            </label>
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 focus-within:border-teal-600 focus-within:ring-1 focus-within:ring-teal-600">
+              <input
+                id="max-total-budget"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                placeholder="ไม่จำกัด"
+                aria-describedby="max-total-budget-description"
+                value={filters.maxTotalBudget || ''}
+                onChange={(e) => {
+                  const input = e.currentTarget;
+                  if (input.validity.badInput) return;
+                  const amount = input.value === '' ? 0 : input.valueAsNumber;
+                  if (Number.isSafeInteger(amount) && amount >= 0 && amount !== filters.maxTotalBudget) {
+                    onChangeFilters({ ...filters, maxTotalBudget: amount });
+                  }
+                }}
+                className="min-w-0 flex-1 py-1.5 text-sm tabular-nums text-slate-900 outline-none placeholder:text-slate-500"
+              />
+              <span className="shrink-0 text-[11px] text-slate-500">บาท/เดือน</span>
+            </div>
+            <p id="max-total-budget-description" className="mt-1 text-[11px] text-slate-500">
+              ใช้ค่าเช่ารายตึกและค่าเดินทางตาม {filters.workdays} วันเข้าออฟฟิศ
+            </p>
+          </div>
+
+          <div>
             <div className="mb-2 flex items-center justify-between">
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+              <label
+                htmlFor="max-rent-budget"
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+              >
                 <Tag className="h-3.5 w-3.5 text-teal-600" />
                 งบค่าเช่าสูงสุด
               </label>
               <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                  maxRentFilter > 0
+                  filters.maxRent > 0
                     ? 'bg-teal-50 text-teal-700 ring-1 ring-teal-200'
                     : 'text-slate-500'
                 }`}
               >
-                {maxRentFilter === 0 ? 'ไม่จำกัด' : `≤ ฿${maxRentFilter.toLocaleString()}/ด.`}
+                {filters.maxRent === 0 ? 'ไม่จำกัด' : `≤ ฿${filters.maxRent.toLocaleString()}/ด.`}
               </span>
             </div>
             <input
+              id="max-rent-budget"
               type="range"
               min={0}
               max={50000}
               step={2000}
-              value={maxRentFilter}
-              onChange={(e) => onChangeMaxRentFilter(Number(e.target.value))}
+              value={filters.maxRent}
+              onChange={(e) => onChangeFilters({ ...filters, maxRent: Number(e.target.value) })}
               style={{ '--slider-accent': '#0d9488' } as CSSProperties}
               className="bkk-slider w-full"
             />
@@ -433,10 +468,12 @@ export function FilterSidebar({
       {/* Clean Compact Footer + Subtle Telemetry Pill */}
       <div className="border-t border-slate-100 bg-slate-50/80 px-5 py-2.5 text-[11px] text-slate-600">
         {loading ? (
-          <div className="flex items-center gap-2 text-slate-500">
+          <div role="status" className="flex items-center gap-2 text-slate-500">
             <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-500" />
             <span>กำลังคำนวณเส้นทาง...</span>
           </div>
+        ) : searchFailed ? (
+          <div role="status" className="text-rose-700">ค้นหาที่พักไม่สำเร็จ</div>
         ) : (
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 tabular-nums">

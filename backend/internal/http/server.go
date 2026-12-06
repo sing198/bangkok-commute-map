@@ -268,6 +268,8 @@ func (s *Server) handleCommuteSearch(c *gin.Context) {
 	maxMinutes, _ := strconv.Atoi(c.DefaultQuery("max_minutes", "45"))
 	maxBudget, _ := strconv.Atoi(c.DefaultQuery("max_budget", "0"))
 	maxCommuteBudget, _ := strconv.Atoi(c.DefaultQuery("max_commute_budget", "0"))
+	maxRent, _ := strconv.Atoi(c.Query("max_rent"))
+	maxTotalBudget, _ := strconv.Atoi(c.Query("max_total_budget"))
 	verifiedOnly := c.Query("verified_only") == "true" || c.Query("verified_only") == "1"
 	workdays, _ := strconv.Atoi(c.DefaultQuery("workdays", "22"))
 	walkMaxM, _ := strconv.Atoi(c.DefaultQuery("walk_max_m", "800"))
@@ -280,6 +282,10 @@ func (s *Server) handleCommuteSearch(c *gin.Context) {
 		MaxMinutes:       maxMinutes,
 		MaxBudget:        maxBudget,
 		MaxCommuteBudget: maxCommuteBudget,
+		MaxRent:          maxRent,
+		MaxTotalBudget:   maxTotalBudget,
+		PropertyType:     c.Query("property_type"),
+		OriginLines:      strings.Split(c.Query("origin_lines"), ","),
 		VerifiedOnly:     verifiedOnly,
 		Workdays:         workdays,
 		WalkMaxM:         walkMaxM,

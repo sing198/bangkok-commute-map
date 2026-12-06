@@ -18,7 +18,7 @@ import type {
   NetworkEdge,
   OfficePoint,
   OfficePreset,
-  PropertyTypeFilter,
+  ReachableStation,
   SearchFilters,
   SearchResponse,
   SortMode,
@@ -36,11 +36,16 @@ const DEFAULT_OFFICE: OfficePoint = { lat: 13.7367, lng: 100.5603 }; // Asok
 
 const DEFAULT_FILTERS: SearchFilters = {
   maxMinutes: 35,
+  maxRent: 0,
+  maxTotalBudget: 0,
   maxCommuteBudget: 0,
+  propertyType: 'all',
   verifiedOnly: false,
   workdays: 22,
   walkMaxM: 800,
 };
+const EMPTY_LISTINGS: ListingResult[] = [];
+const EMPTY_REACHABLE_STATIONS: ReachableStation[] = [];
 
 type MobileTab = 'map' | 'list' | 'filters';
 
@@ -59,18 +64,35 @@ export default function App() {
   }>({ lines: [], inspected: null, fitTick: 0, filterOnly: false });
   const [office, setOffice] = useState<OfficePoint>(DEFAULT_OFFICE);
   const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
-  const [propertyTypeFilter, setPropertyTypeFilter] = useState<PropertyTypeFilter>('all');
-  const [maxRentFilter, setMaxRentFilter] = useState<number>(0);
   const [mobileTab, setMobileTab] = useState<MobileTab>('map');
-
-  const [searchData, setSearchData] = useState<SearchResponse | null>(null);
-  const [telemetry, setTelemetry] = useState<TelemetryInfo | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const [sortMode, setSortMode] = useState<SortMode>('time');
   const [refreshTick, setRefreshTick] = useState(0);
   const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
+  const originLines = lineHighlight.filterOnly ? lineHighlight.lines.join(',') : '';
+  const searchRequest = useMemo(
+    () => ({ office, filters, sortMode, originLines, refreshTick }),
+    [office, filters, sortMode, originLines, refreshTick]
+  );
+  const [completedSearch, setCompletedSearch] = useState<{
+    request: typeof searchRequest;
+    data?: SearchResponse;
+    telemetry?: TelemetryInfo;
+    error?: string;
+  } | null>(null);
+
+  const currentSearch = completedSearch?.request === searchRequest ? completedSearch : null;
+  const searchData = currentSearch?.data;
+  const loading = currentSearch === null;
+  const error = currentSearch?.error;
+  const stationData =
+    completedSearch?.request.office === office &&
+    completedSearch.request.filters.maxMinutes === filters.maxMinutes &&
+    completedSearch.request.filters.walkMaxM === filters.walkMaxM
+      ? completedSearch.data
+      : undefined;
+  const displayedListings = searchData?.listings ?? EMPTY_LISTINGS;
+  const displayedTotalCount = searchData?.total_listings_count ?? 0;
 
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -98,35 +120,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { office, filters, sortMode, originLines } = searchRequest;
     const timer = window.setTimeout(() => {
-      let cancelled = false;
-      setLoading(true);
-      setError(null);
-
-      searchCommute(office, filters, sortMode)
-        .then(({ data, telemetry: meta }) => {
-          if (cancelled) return;
-          setSearchData(data);
-          setTelemetry(meta);
+      searchCommute(office, filters, sortMode, originLines, controller.signal)
+        .then(({ data, telemetry }) => {
+          if (controller.signal.aborted) return;
+          setCompletedSearch({ request: searchRequest, data, telemetry });
           setSelectedListingId((prev) =>
             prev && data.listings.some((l) => l.id === prev) ? prev : null
           );
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
-          setError(err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อ API ได้');
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (controller.signal.aborted) return;
+          setCompletedSearch({
+            request: searchRequest,
+            error: err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อ API ได้',
+          });
         });
-
-      return () => {
-        cancelled = true;
-      };
     }, 180);
 
-    return () => window.clearTimeout(timer);
-  }, [office, filters, sortMode, refreshTick]);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchRequest]);
 
   const handleSelectPreset = useCallback((preset: OfficePreset) => {
     setActivePresetId(preset.id);
@@ -228,8 +246,6 @@ export default function App() {
 
   const handleResetFilters = useCallback(() => {
     setFilters(DEFAULT_FILTERS);
-    setPropertyTypeFilter('all');
-    setMaxRentFilter(0);
     setLineHighlight((prev) => ({
       lines: [],
       inspected: null,
@@ -289,70 +305,36 @@ export default function App() {
 
   const hasActiveFilters =
     filters.maxMinutes !== DEFAULT_FILTERS.maxMinutes ||
+    filters.maxRent > 0 ||
+    filters.maxTotalBudget > 0 ||
     filters.maxCommuteBudget !== DEFAULT_FILTERS.maxCommuteBudget ||
     filters.verifiedOnly !== DEFAULT_FILTERS.verifiedOnly ||
     filters.workdays !== DEFAULT_FILTERS.workdays ||
     filters.walkMaxM !== DEFAULT_FILTERS.walkMaxM ||
-    propertyTypeFilter !== 'all' ||
-    maxRentFilter > 0 ||
+    filters.propertyType !== 'all' ||
     lineHighlight.filterOnly;
-
-  const hasClientFilter =
-    (lineHighlight.filterOnly && lineHighlight.lines.length > 0) ||
-    propertyTypeFilter !== 'all' ||
-    maxRentFilter > 0;
-
-  const displayedListings = useMemo(() => {
-    let list = searchData?.listings ?? [];
-    if (lineHighlight.filterOnly && lineHighlight.lines.length > 0) {
-      const lineSet = new Set<TransitLineKey>(lineHighlight.lines);
-      list = list.filter((item) => lineSet.has(normalizeLineKey(item.origin_station.line_code)));
-    }
-    if (propertyTypeFilter !== 'all') {
-      list = list.filter((item) => item.property_type === propertyTypeFilter);
-    }
-    if (maxRentFilter > 0) {
-      list = list.filter((item) => {
-        if (item.price_status === 'verified' && item.monthly_rent_thb > 0) {
-          return item.monthly_rent_thb <= maxRentFilter;
-        }
-        const hasMarket =
-          (item.price_tier === 'portal_building' ||
-            item.price_tier === 'market_har' ||
-            item.price_tier === 'market_kaggle') &&
-          (item.estimated_rent_thb ?? 0) > 0;
-        if (!hasMarket) return false;
-        const floorRent = item.estimated_rent_min_thb || item.estimated_rent_thb || 0;
-        return floorRent > 0 && floorRent <= maxRentFilter;
-      });
-    }
-    return list;
-  }, [
-    searchData?.listings,
-    lineHighlight.filterOnly,
-    lineHighlight.lines,
-    propertyTypeFilter,
-    maxRentFilter,
-  ]);
-
-  const displayedTotalCount = hasClientFilter
-    ? displayedListings.length
-    : searchData?.total_listings_count ?? displayedListings.length;
 
   const activeFilterTags = useMemo(() => {
     const tags: { key: string; label: string; onRemove: () => void }[] = [];
-    if (propertyTypeFilter !== 'all') {
+    if (filters.propertyType !== 'all') {
       tags.push({
         key: 'ptype',
-        label: propertyTypeFilter === 'condo' ? 'เฉพาะคอนโด' : 'เฉพาะอพาร์ตเมนต์',
-        onRemove: () => setPropertyTypeFilter('all'),
+        label: filters.propertyType === 'condo' ? 'เฉพาะคอนโด' : 'เฉพาะอพาร์ตเมนต์',
+        onRemove: () => setFilters((prev) => ({ ...prev, propertyType: 'all' })),
       });
     }
-    if (maxRentFilter > 0) {
+    if (filters.maxRent > 0) {
       tags.push({
         key: 'rent',
-        label: `เช่า ≤ ฿${maxRentFilter.toLocaleString()}`,
-        onRemove: () => setMaxRentFilter(0),
+        label: `เช่า ≤ ฿${filters.maxRent.toLocaleString()}`,
+        onRemove: () => setFilters((prev) => ({ ...prev, maxRent: 0 })),
+      });
+    }
+    if (filters.maxTotalBudget > 0) {
+      tags.push({
+        key: 'total-budget',
+        label: `รวม ≤ ฿${filters.maxTotalBudget.toLocaleString()}/ด.`,
+        onRemove: () => setFilters((prev) => ({ ...prev, maxTotalBudget: 0 })),
       });
     }
     if (lineHighlight.filterOnly && lineHighlight.lines.length > 0) {
@@ -379,8 +361,9 @@ export default function App() {
     }
     return tags;
   }, [
-    propertyTypeFilter,
-    maxRentFilter,
+    filters.propertyType,
+    filters.maxRent,
+    filters.maxTotalBudget,
     lineHighlight.filterOnly,
     lineHighlight.lines,
     filters.maxCommuteBudget,
@@ -406,17 +389,14 @@ export default function App() {
           onSelectStation={handleSelectStation}
           filters={filters}
           onChangeFilters={setFilters}
-          propertyTypeFilter={propertyTypeFilter}
-          onChangePropertyTypeFilter={setPropertyTypeFilter}
-          maxRentFilter={maxRentFilter}
-          onChangeMaxRentFilter={setMaxRentFilter}
           onResetFilters={handleResetFilters}
           hasActiveFilters={hasActiveFilters}
-          nearestStations={searchData?.nearest_office_stations ?? []}
-          reachableCount={searchData?.reachable_stations.length ?? 0}
+          nearestStations={stationData?.nearest_office_stations ?? []}
+          reachableCount={stationData?.reachable_stations.length ?? 0}
           listingCount={displayedTotalCount}
-          telemetry={telemetry}
+          telemetry={currentSearch?.telemetry ?? null}
           loading={loading}
+          searchFailed={Boolean(error)}
         />
       </div>
 
@@ -448,8 +428,7 @@ export default function App() {
           filterByHighlightedLines={lineHighlight.filterOnly}
           onToggleFilterByHighlightedLines={handleToggleFilterByHighlightedLines}
           selectedStationId={selectedStation?.id ?? null}
-          reachableStations={searchData?.reachable_stations ?? []}
-          allSearchListings={searchData?.listings ?? []}
+          reachableStations={stationData?.reachable_stations ?? EMPTY_REACHABLE_STATIONS}
           listings={displayedListings}
           selectedListingId={selectedListingId}
           onSelectListing={handleSelectListing}
@@ -477,6 +456,7 @@ export default function App() {
           onOpenReportPrice={handleOpenReportFromDrawer}
           activeFilterTags={activeFilterTags}
           loading={loading}
+          searchFailed={Boolean(error)}
         />
       </div>
 
@@ -500,7 +480,7 @@ export default function App() {
           }`}
         >
           <List className="h-4 w-4" />
-          <span>ที่พัก ({displayedTotalCount.toLocaleString()})</span>
+          <span>ที่พัก{searchData && ` (${displayedTotalCount.toLocaleString()})`}</span>
         </button>
         <button
           type="button"

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,9 +26,13 @@ type SearchParams struct {
 	Lat              float64
 	Lng              float64
 	MaxMinutes       int
-	MaxBudget        int    // Optional cap on verified monthly rent
-	MaxCommuteBudget int    // Optional cap on real monthly commute cost (rail + feeder)
-	VerifiedOnly     bool   // If true, return only listings with tenant-verified real rent
+	MaxBudget        int      // Legacy cap on verified monthly rent
+	MaxCommuteBudget int      // Optional cap on real monthly commute cost (rail + feeder)
+	MaxRent          int      // Optional cap on verified rent or the low end of building market rent
+	MaxTotalBudget   int      // Optional cap on known building rent plus monthly commute cost
+	PropertyType     string   // Optional "condo" or "apartment"
+	OriginLines      []string // Optional canonical origin-station line codes
+	VerifiedOnly     bool     // If true, return only listings with tenant-verified real rent
 	Workdays         int
 	WalkMaxM         int
 	Sort             string // "time" (default), "commute_cost", or "true_cost"
@@ -57,6 +62,7 @@ type ListingResult struct {
 	PropertyType          string                     `json:"property_type"`
 	District              string                     `json:"district"`
 	MonthlyRentTHB        int                        `json:"monthly_rent_thb"` // >0 ONLY when price_status == "verified"
+	MonthlyTotalTHB       int                        `json:"monthly_total_thb,omitempty"`
 	EstimatedRentTHB      int                        `json:"estimated_rent_thb,omitempty"`
 	EstimatedRentMinTHB   int                        `json:"estimated_rent_min_thb,omitempty"`
 	EstimatedRentMaxTHB   int                        `json:"estimated_rent_max_thb,omitempty"`
@@ -104,14 +110,18 @@ type OfficePoint struct {
 }
 
 type SearchMeta struct {
-	MaxMinutes       int    `json:"max_minutes"`
-	MaxBudget        int    `json:"max_budget"`
-	MaxCommuteBudget int    `json:"max_commute_budget"`
-	VerifiedOnly     bool   `json:"verified_only"`
-	Workdays         int    `json:"workdays"`
-	WalkMaxM         int    `json:"walk_max_m"`
-	Sort             string `json:"sort"`
-	Limit            int    `json:"limit"`
+	MaxMinutes       int      `json:"max_minutes"`
+	MaxBudget        int      `json:"max_budget"`
+	MaxCommuteBudget int      `json:"max_commute_budget"`
+	MaxRent          int      `json:"max_rent"`
+	MaxTotalBudget   int      `json:"max_total_budget"`
+	PropertyType     string   `json:"property_type"`
+	OriginLines      []string `json:"origin_lines,omitempty"`
+	VerifiedOnly     bool     `json:"verified_only"`
+	Workdays         int      `json:"workdays"`
+	WalkMaxM         int      `json:"walk_max_m"`
+	Sort             string   `json:"sort"`
+	Limit            int      `json:"limit"`
 }
 
 // CompareRequest is the JSON payload for POST /api/commute/compare.
@@ -201,7 +211,33 @@ func NormalizeParams(p SearchParams) SearchParams {
 	if p.Limit > maxSearchLimit {
 		p.Limit = maxSearchLimit
 	}
+	p.MaxRent = max(0, p.MaxRent)
+	p.MaxTotalBudget = max(0, p.MaxTotalBudget)
+	p.PropertyType = strings.ToLower(strings.TrimSpace(p.PropertyType))
+	if p.PropertyType != "condo" && p.PropertyType != "apartment" {
+		p.PropertyType = ""
+	}
+	var originLines []string
+	for _, line := range p.OriginLines {
+		if line = normalizeOriginLine(line); line != "" {
+			originLines = append(originLines, line)
+		}
+	}
+	slices.Sort(originLines)
+	p.OriginLines = slices.Compact(originLines)
 	return p
+}
+
+func normalizeOriginLine(line string) string {
+	line = strings.ToUpper(strings.TrimSpace(line))
+	switch line {
+	case "MRT_PK_MTT":
+		return "MRT_PK"
+	case "BTS_SUK", "BTS_SIL", "BTS_GOLD", "SRT_DR", "SRT_LR", "MRT_BL", "MRT_PP", "MRT_YL", "MRT_PK", "ARL":
+		return line
+	default:
+		return ""
+	}
 }
 
 // QuantizedCacheKey rounds coordinates to ~100m precision (3 decimal places)
@@ -209,8 +245,9 @@ func NormalizeParams(p SearchParams) SearchParams {
 func QuantizedCacheKey(p SearchParams) string {
 	qLat := math.Round(p.Lat*1000) / 1000
 	qLng := math.Round(p.Lng*1000) / 1000
-	return fmt.Sprintf("commute:search:v11:%.3f:%.3f:%d:%d:%d:%t:%d:%d:%s:%d",
-		qLat, qLng, p.MaxMinutes, p.MaxBudget, p.MaxCommuteBudget, p.VerifiedOnly, p.Workdays, p.WalkMaxM, p.Sort, p.Limit)
+	return fmt.Sprintf("commute:search:v12:%.3f:%.3f:%d:%d:%d:%d:%d:%s:%s:%t:%d:%d:%s:%d",
+		qLat, qLng, p.MaxMinutes, p.MaxBudget, p.MaxCommuteBudget, p.MaxRent, p.MaxTotalBudget,
+		p.PropertyType, strings.Join(p.OriginLines, ","), p.VerifiedOnly, p.Workdays, p.WalkMaxM, p.Sort, p.Limit)
 }
 
 func haversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
@@ -315,6 +352,10 @@ func buildListingResult(
 	}
 
 	cost := transit.CalculateMonthlyCost(verifiedRent, homeAccess, officeAccess, route, workdays)
+	monthlyTotal := 0
+	if rent := max(verifiedRent, marketRent); rent > 0 {
+		monthlyTotal = rent + cost.MonthlyCommuteTHB
+	}
 
 	return ListingResult{
 		ID:                    rec.ID,
@@ -324,6 +365,7 @@ func buildListingResult(
 		PropertyType:          rec.PropertyType,
 		District:              rec.District,
 		MonthlyRentTHB:        verifiedRent,
+		MonthlyTotalTHB:       monthlyTotal,
 		EstimatedRentTHB:      marketRent,
 		EstimatedRentMinTHB:   marketRentMin,
 		EstimatedRentMaxTHB:   marketRentMax,
@@ -415,13 +457,7 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 			bpPtr = &bpCopy
 		}
 		candidate := buildListingResult(rec, stOpt, destSt, officePt, p.Workdays, p.WalkMaxM, bpPtr)
-		if candidate.Cost.OneWayMinutes > p.MaxMinutes {
-			continue
-		}
-		if p.MaxCommuteBudget > 0 && candidate.Cost.MonthlyCommuteTHB > p.MaxCommuteBudget {
-			continue
-		}
-		if p.VerifiedOnly && candidate.PriceStatus != "verified" {
+		if !matchesSearchFilters(candidate, p) {
 			continue
 		}
 		if existing, exists := bestByListing[rec.ID]; !exists || isBetterCommuteOption(candidate, existing) {
@@ -446,6 +482,10 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 			MaxMinutes:       p.MaxMinutes,
 			MaxBudget:        p.MaxBudget,
 			MaxCommuteBudget: p.MaxCommuteBudget,
+			MaxRent:          p.MaxRent,
+			MaxTotalBudget:   p.MaxTotalBudget,
+			PropertyType:     p.PropertyType,
+			OriginLines:      p.OriginLines,
 			VerifiedOnly:     p.VerifiedOnly,
 			Workdays:         p.Workdays,
 			WalkMaxM:         p.WalkMaxM,
@@ -465,6 +505,32 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 	}
 
 	return resp, false, nil
+}
+
+func matchesSearchFilters(candidate ListingResult, p SearchParams) bool {
+	if candidate.Cost.OneWayMinutes > p.MaxMinutes ||
+		p.MaxCommuteBudget > 0 && candidate.Cost.MonthlyCommuteTHB > p.MaxCommuteBudget ||
+		p.VerifiedOnly && candidate.PriceStatus != "verified" ||
+		p.PropertyType != "" && candidate.PropertyType != p.PropertyType {
+		return false
+	}
+	if len(p.OriginLines) > 0 && !slices.Contains(p.OriginLines, normalizeOriginLine(candidate.OriginStation.LineCode)) {
+		return false
+	}
+	if p.MaxTotalBudget > 0 && (candidate.MonthlyTotalTHB <= 0 || candidate.MonthlyTotalTHB > p.MaxTotalBudget) {
+		return false
+	}
+	if p.MaxRent > 0 {
+		rent := candidate.MonthlyRentTHB
+		if rent == 0 && candidate.EstimatedRentTHB > 0 {
+			rent = candidate.EstimatedRentMinTHB
+			if rent <= 0 {
+				rent = candidate.EstimatedRentTHB
+			}
+		}
+		return rent > 0 && rent <= p.MaxRent
+	}
+	return true
 }
 
 // Compare evaluates 2-3 specific listings side-by-side against a target office location.
@@ -666,29 +732,17 @@ func sortListings(listings []ListingResult, sortBy string) {
 			}
 			return a.ID < b.ID
 		case "true_cost":
-			// Verified real-rent listings appear first sorted by true monthly cost;
-			// unverified listings follow sorted by factual monthly commute cost.
-			aVer := a.PriceStatus == "verified"
-			bVer := b.PriceStatus == "verified"
-			if aVer != bVer {
-				return aVer
+			if a.MonthlyTotalTHB != b.MonthlyTotalTHB {
+				return a.MonthlyTotalTHB > 0 && (b.MonthlyTotalTHB == 0 || a.MonthlyTotalTHB < b.MonthlyTotalTHB)
 			}
-			if a.Cost.TrueMonthlyCostTHB != b.Cost.TrueMonthlyCostTHB {
-				return a.Cost.TrueMonthlyCostTHB < b.Cost.TrueMonthlyCostTHB
-			}
-			if a.Cost.OneWayMinutes != b.Cost.OneWayMinutes {
-				return a.Cost.OneWayMinutes < b.Cost.OneWayMinutes
-			}
-			return a.ID < b.ID
-		default: // "time"
-			if a.Cost.OneWayMinutes != b.Cost.OneWayMinutes {
-				return a.Cost.OneWayMinutes < b.Cost.OneWayMinutes
-			}
-			if a.Cost.MonthlyCommuteTHB != b.Cost.MonthlyCommuteTHB {
-				return a.Cost.MonthlyCommuteTHB < b.Cost.MonthlyCommuteTHB
-			}
-			return a.ID < b.ID
 		}
+		if a.Cost.OneWayMinutes != b.Cost.OneWayMinutes {
+			return a.Cost.OneWayMinutes < b.Cost.OneWayMinutes
+		}
+		if a.Cost.MonthlyCommuteTHB != b.Cost.MonthlyCommuteTHB {
+			return a.Cost.MonthlyCommuteTHB < b.Cost.MonthlyCommuteTHB
+		}
+		return a.ID < b.ID
 	})
 }
 

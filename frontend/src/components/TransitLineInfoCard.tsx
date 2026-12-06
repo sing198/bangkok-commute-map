@@ -211,7 +211,7 @@ export function TransitLineInfoCard({
           <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2">
             <div className="flex items-center gap-1 text-[10px] text-slate-400">
               <Building2 className="h-3 w-3" />
-              ที่พักตามเงื่อนไข
+              ที่พักบนสายนี้ในผลลัพธ์
             </div>
             <div className="mt-0.5 font-bold text-indigo-700 tabular-nums">
               {stats.lineListingCount.toLocaleString()} แห่ง
