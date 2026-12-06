@@ -2,8 +2,10 @@ package commute
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -544,5 +546,139 @@ func TestPostGISIntegration_SearchFiltersBeforeLimit(t *testing.T) {
 	}
 	if limited.TotalListingsCount != filtered.TotalListingsCount || limited.TotalListingsCount >= unfiltered.TotalListingsCount {
 		t.Errorf("expected filtered count %d at either limit, got %d (unfiltered %d)", filtered.TotalListingsCount, limited.TotalListingsCount, unfiltered.TotalListingsCount)
+	}
+}
+
+func TestSearchTextNormalizationAndCacheKey(t *testing.T) {
+	params := NormalizeParams(SearchParams{Query: "  PP\t HOUSE  คลองเตย \n"})
+	if want := "pp house คลองเตย"; params.Query != want {
+		t.Fatalf("normalized query = %q, want %q", params.Query, want)
+	}
+	longQuery := NormalizeParams(SearchParams{Query: strings.Repeat("ก", maxSearchQueryRunes+1)})
+	if want := strings.Repeat("ก", maxSearchQueryRunes); longQuery.Query != want {
+		t.Fatalf("expected truncation at a Unicode character boundary, got %q", longQuery.Query)
+	}
+	first := NormalizeParams(SearchParams{Query: "  MRT: สีน้ำเงิน "})
+	same := NormalizeParams(SearchParams{Query: "mrt: สีน้ำเงิน"})
+	if QuantizedCacheKey(first) != QuantizedCacheKey(same) || QuantizedCacheKey(first) == QuantizedCacheKey(params) {
+		t.Fatal("cache key should group equivalent search terms and separate distinct terms")
+	}
+	listing := ListingResult{
+		TitleTH: "พีพี เฮาส์", TitleEN: "PP\t HOUSE  คลองเตย", District: "คลองเตย",
+		OriginStation: transit.Station{NameTH: "ศูนย์การประชุมแห่งชาติสิริกิติ์", NameEN: "Queen Sirikit National Convention Centre"},
+	}
+	for _, query := range []string{"พีพี เฮาส์", "pp HOUSE คลองเตย", "คลองเตย", "สิริกิติ์", "queen sirikit"} {
+		if !matchesSearchFilters(listing, NormalizeParams(SearchParams{Query: query})) {
+			t.Errorf("expected listing to match %q", query)
+		}
+	}
+	if matchesSearchFilters(listing, NormalizeParams(SearchParams{Query: "ห้วยขวาง"})) {
+		t.Error("listing matched an unrelated station")
+	}
+}
+
+func TestPostGISIntegration_SearchTextAndPinnedCompare(t *testing.T) {
+	cfg := config.Load()
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		if os.Getenv("REQUIRE_DB_TESTS") == "1" {
+			t.Fatalf("database required but unavailable: %v", err)
+		}
+		t.Skipf("skipping PostGIS integration test (DB unavailable: %v)", err)
+	}
+	defer pool.Close()
+	repo := NewRepository(pool)
+	graph, err := repo.LoadTransitGraph(ctx)
+	if err != nil {
+		t.Fatalf("LoadTransitGraph failed: %v", err)
+	}
+	if len(graph.AllStations()) < 70 {
+		t.Skipf("database not seeded yet (found %d stations); run `make seed` first", len(graph.AllStations()))
+	}
+	svc := NewService(repo, graph, nil)
+	search := func(params SearchParams) SearchResponse {
+		t.Helper()
+		resp, _, err := svc.Search(ctx, params)
+		if err != nil {
+			t.Fatalf("Search failed: %v", err)
+		}
+		return resp
+	}
+
+	params := SearchParams{Lat: 13.7367, Lng: 100.5603, MaxMinutes: 35, Workdays: 16, WalkMaxM: 800, Limit: maxSearchLimit}
+	unfiltered := search(params)
+	if len(unfiltered.Listings) < 2 {
+		t.Fatalf("expected multiple seeded properties around Asok, got %d", len(unfiltered.Listings))
+	}
+	targetIndex := slices.IndexFunc(unfiltered.Listings[1:], func(item ListingResult) bool {
+		return item.TitleEN != "" && !matchesSearchFilters(unfiltered.Listings[0], NormalizeParams(SearchParams{
+			MaxMinutes: params.MaxMinutes, Query: item.TitleEN,
+		}))
+	})
+	if targetIndex == -1 {
+		t.Fatal("could not find a text term that excludes the original first search result")
+	}
+	textParams := params
+	textParams.Query = unfiltered.Listings[targetIndex+1].TitleEN
+	textMatches := search(textParams)
+	textParams.Limit = 1
+	limited := search(textParams)
+	if len(textMatches.Listings) == 0 || len(limited.Listings) != 1 || limited.Listings[0].ID != textMatches.Listings[0].ID ||
+		limited.TotalListingsCount != textMatches.TotalListingsCount || limited.TotalListingsCount >= unfiltered.TotalListingsCount {
+		t.Fatalf("expected q to filter before truncation, got %d overall matches and %d after limiting response", textMatches.TotalListingsCount, limited.TotalListingsCount)
+	}
+
+	ppParams := params
+	ppParams.Query = " PP  HOUSE "
+	ppUnfiltered := search(ppParams)
+	ppIndex := slices.IndexFunc(ppUnfiltered.Listings, func(item ListingResult) bool { return item.ID == "LST_1908" })
+	if ppIndex == -1 || ppUnfiltered.Listings[ppIndex].OriginStation.ID != "BTS_E5" {
+		t.Fatal("expected text-only PP House lookup to retain its fastest preferred origin at Phrom Phong")
+	}
+	ppParams.Query = "Queen Sirikit National Convention Centre"
+	ppByStation := search(ppParams)
+	ppIndex = slices.IndexFunc(ppByStation.Listings, func(item ListingResult) bool { return item.ID == "LST_1908" })
+	if ppIndex == -1 {
+		t.Fatal("expected PP House to match the alternate origin station through text search")
+	}
+	pp := ppByStation.Listings[ppIndex]
+	if pp.OriginStation.ID != "MRT_BL23" || pp.DestStation.ID != "MRT_BL22" {
+		t.Fatalf("unexpected PP House route from station-name search: %+v", pp.Route)
+	}
+	directIndex := slices.IndexFunc(unfiltered.Listings, func(item ListingResult) bool { return len(item.Route.StationIDs) == 1 })
+	if directIndex == -1 {
+		t.Fatal("expected a direct route near Asok in the seeded results")
+	}
+	direct := unfiltered.Listings[directIndex]
+	wanted := []ListingResult{pp, direct}
+	req := CompareRequest{Office: ppByStation.Office, Workdays: params.Workdays, WalkMaxM: params.WalkMaxM}
+	for _, item := range wanted {
+		req.ListingIDs = append(req.ListingIDs, item.ID)
+		req.RouteSelections = append(req.RouteSelections, CompareRouteSelection{
+			ListingID: item.ID, OriginStationID: item.OriginStation.ID, DestStationID: item.DestStation.ID,
+		})
+	}
+	resp, err := svc.Compare(ctx, req)
+	if err != nil || len(resp.Items) != len(wanted) {
+		t.Fatalf("expected pinned comparison of %d items, got %d: %v", len(wanted), len(resp.Items), err)
+	}
+	for i, want := range wanted {
+		got := resp.Items[i]
+		if got.ID != want.ID || got.OriginStation.ID != want.OriginStation.ID || got.DestStation.ID != want.DestStation.ID ||
+			!slices.Equal(got.Route.StationIDs, want.Route.StationIDs) || got.HomeAccess != want.HomeAccess ||
+			got.OfficeAccess != want.OfficeAccess || got.Cost != want.Cost || got.MonthlyTotalTHB != want.MonthlyTotalTHB {
+			t.Errorf("pinned itinerary for %s diverged from search: route %+v, cost %+v", want.ID, got.Route, got.Cost)
+		}
+	}
+
+	req.RouteSelections[0].OriginStationID = "BTS_CEN"
+	if _, err := svc.Compare(ctx, req); !errors.Is(err, ErrCompareRouteUnavailable) {
+		t.Errorf("missing home access should produce a route-unavailable error, got %v", err)
+	}
+	req.RouteSelections = nil
+	legacy, err := svc.Compare(ctx, req)
+	if err != nil || len(legacy.Items) != 2 || legacy.Items[0].OriginStation.ID != "BTS_E5" {
+		t.Errorf("legacy comparison should select the automatic PP House BTS route, got %+v (%v)", legacy.Items, err)
 	}
 }

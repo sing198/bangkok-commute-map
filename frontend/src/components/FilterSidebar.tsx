@@ -261,7 +261,7 @@ export function FilterSidebar({
               <span className="shrink-0 text-[11px] text-slate-500">บาท/เดือน</span>
             </div>
             <p id="max-total-budget-description" className="mt-1 text-[11px] text-slate-500">
-              ใช้ค่าเช่ารายตึกและค่าเดินทางตาม {filters.workdays} วันเข้าออฟฟิศ
+              คัดจากค่าเช่าที่ผู้เช่ายืนยันหรือราคากลางรายตึก รวมค่าเดินทาง {filters.workdays} วันเข้าออฟฟิศ
             </p>
           </div>
 

@@ -22,6 +22,7 @@ import {
   type Station,
   type ZoneColor,
 } from '../types/commute';
+import { formatRentSnapshotDate, getListingRentRange } from '../utils/rentPricing';
 import {
   TRANSIT_LINES,
   getLineMeta,
@@ -602,15 +603,9 @@ export function CommuteMap({
     for (const item of listings) {
       const isSelected = item.id === selectedListingId;
       const isCompared = compareIds.includes(item.id);
-      const isVerified = item.price_status === 'verified';
-      const estRent = item.estimated_rent_thb ?? 0;
-      const estMin = item.estimated_rent_min_thb || estRent;
-      const estMax = item.estimated_rent_max_thb || estRent;
-      const isBuildingMarket =
-        (item.price_tier === 'portal_building' ||
-          item.price_tier === 'market_har' ||
-          item.price_tier === 'market_kaggle') &&
-        estRent > 0;
+      const rent = getListingRentRange(item);
+      const isVerified = rent !== null && item.price_status === 'verified';
+      const isBuildingMarket = rent !== null && !isVerified;
       const stBench = item.station_rent_benchmark;
       const color = ZONE_HEX[item.zone_color] || '#475569';
       const opLabel = OPERATOR_LABEL[item.origin_station.operator] || item.origin_station.operator;
@@ -620,26 +615,21 @@ export function CommuteMap({
         : item.home_access.distance_source === 'osrm_foot'
           ? `เดินตามถนน ${item.home_access.distance_m} ม.`
           : `~${item.home_access.distance_m} ม.`;
-      const monthlyTotal = item.monthly_total_thb ?? (
-        isVerified ? item.cost.true_monthly_cost_thb : estRent + item.cost.monthly_commute_thb
-      );
-      const buildingRentText =
-        item.price_tier === 'portal_building' && item.price_source === 'RentHub' && estMin > 0 && estMax > estMin
-          ? `฿${estMin.toLocaleString()}–฿${estMax.toLocaleString()}/ด.`
-          : `฿${estRent.toLocaleString()}/ด.`;
-      const buildingSrcLabel =
-        item.price_tier === 'portal_building'
-          ? item.price_source || 'Portal'
-          : item.price_tier === 'market_har'
-            ? 'HAR'
-            : 'Kaggle';
-      const priceLine = isVerified
-        ? `<div>เช่า + เดินทาง <strong>฿${monthlyTotal.toLocaleString()}/ด.</strong> <span style="color:#047857;font-weight:700">(ผู้เช่ายืนยัน ฿${item.monthly_rent_thb.toLocaleString()})</span></div>`
-        : isBuildingMarket
-          ? `<div>ค่าเช่าอ้างอิง (${buildingSrcLabel}) <strong style="color:#0f766e">${buildingRentText}</strong> <span style="color:#4338ca">(เช่า + เดินทาง ~฿${monthlyTotal.toLocaleString()}/ด.)</span></div>`
-          : stBench
-            ? `<div>ค่าเดินทางจริง <strong>฿${item.cost.monthly_commute_thb.toLocaleString()}/ด.</strong> • <span style="color:#0369a1">รอบสถานี ฿${stBench.p25_monthly_thb.toLocaleString()}–฿${stBench.p75_monthly_thb.toLocaleString()} (${stBench.source})</span></div>`
-            : `<div>ค่าเดินทางจริง <strong>฿${item.cost.monthly_commute_thb.toLocaleString()}/ด.</strong> <span style="color:#64748b">(กดการ์ดเพื่อเช็กราคาห้องจริง ↗)</span></div>`;
+      const commute = item.cost.monthly_commute_thb;
+      let priceLine = `<div>ค่าเดินทาง <strong>฿${commute.toLocaleString()}/ด.</strong></div>`;
+      if (rent) {
+        const total = item.monthly_total_thb ?? rent.median + commute;
+        const source = rent.source.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const snapshot = formatRentSnapshotDate(rent.updatedAt);
+        const label = isVerified ? source : `ค่าเช่าอ้างอิง (${source})`;
+        priceLine = `<div>${label} <strong>฿${rent.median.toLocaleString()}/ด.</strong>${snapshot ? ` · ${snapshot}` : ''}</div>`;
+        priceLine += `<div>เช่า + เดินทาง <strong>${isVerified ? '' : '~'}฿${total.toLocaleString()}/ด.</strong></div>`;
+        if (rent.min < rent.max) {
+          priceLine += `<div>ช่วงยอดรวม ฿${(rent.min + commute).toLocaleString()}–฿${(rent.max + commute).toLocaleString()}/ด.</div>`;
+        }
+      } else if (stBench) {
+        priceLine += `<div style="color:#0369a1">ค่าเช่าอ้างอิงรอบสถานี ฿${stBench.p25_monthly_thb.toLocaleString()}–฿${stBench.p75_monthly_thb.toLocaleString()} (${stBench.source})</div>`;
+      }
 
       const marker = L.circleMarker([item.lat, item.lng], {
         renderer,

@@ -2,9 +2,12 @@ package commute
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -19,6 +22,7 @@ const (
 	defaultSearchLimit  = 800
 	maxSearchLimit      = 2500
 	maxAccessQueryDistM = 2500
+	maxSearchQueryRunes = 100
 )
 
 // SearchParams defines query filters for /api/commute/search.
@@ -32,6 +36,7 @@ type SearchParams struct {
 	MaxTotalBudget   int      // Optional cap on known building rent plus monthly commute cost
 	PropertyType     string   // Optional "condo" or "apartment"
 	OriginLines      []string // Optional canonical origin-station line codes
+	Query            string   // Optional property or origin station name or district
 	VerifiedOnly     bool     // If true, return only listings with tenant-verified real rent
 	Workdays         int
 	WalkMaxM         int
@@ -117,6 +122,7 @@ type SearchMeta struct {
 	MaxTotalBudget   int      `json:"max_total_budget"`
 	PropertyType     string   `json:"property_type"`
 	OriginLines      []string `json:"origin_lines,omitempty"`
+	Query            string   `json:"q,omitempty"`
 	VerifiedOnly     bool     `json:"verified_only"`
 	Workdays         int      `json:"workdays"`
 	WalkMaxM         int      `json:"walk_max_m"`
@@ -126,11 +132,25 @@ type SearchMeta struct {
 
 // CompareRequest is the JSON payload for POST /api/commute/compare.
 type CompareRequest struct {
-	Office     OfficePoint `json:"office" binding:"required"`
-	Workdays   int         `json:"workdays"`
-	WalkMaxM   int         `json:"walk_max_m"`
-	ListingIDs []string    `json:"listing_ids" binding:"required,min=2,max=3"`
+	Office          OfficePoint             `json:"office" binding:"required"`
+	Workdays        int                     `json:"workdays"`
+	WalkMaxM        int                     `json:"walk_max_m"`
+	ListingIDs      []string                `json:"listing_ids" binding:"required,min=2,max=3"`
+	RouteSelections []CompareRouteSelection `json:"route_selections,omitempty"`
 }
+
+// CompareRouteSelection identifies the route previously returned for a listing by Search.
+type CompareRouteSelection struct {
+	ListingID       string `json:"listing_id"`
+	OriginStationID string `json:"origin_station_id"`
+	DestStationID   string `json:"dest_station_id"`
+}
+
+var (
+	ErrInvalidCompareRouteSelection = errors.New("invalid compare route selection")
+	ErrCompareRouteUnavailable      = errors.New("selected route is no longer available")
+	compareIDPattern                = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+)
 
 // CompareSummary highlights the best commute cost and fastest commute trade-offs.
 type CompareSummary struct {
@@ -225,7 +245,13 @@ func NormalizeParams(p SearchParams) SearchParams {
 	}
 	slices.Sort(originLines)
 	p.OriginLines = slices.Compact(originLines)
+	query := []rune(normalizeSearchText(p.Query))
+	p.Query = strings.TrimSpace(string(query[:min(len(query), maxSearchQueryRunes)]))
 	return p
+}
+
+func normalizeSearchText(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(value), " "))
 }
 
 func normalizeOriginLine(line string) string {
@@ -245,9 +271,10 @@ func normalizeOriginLine(line string) string {
 func QuantizedCacheKey(p SearchParams) string {
 	qLat := math.Round(p.Lat*1000) / 1000
 	qLng := math.Round(p.Lng*1000) / 1000
-	return fmt.Sprintf("commute:search:v12:%.3f:%.3f:%d:%d:%d:%d:%d:%s:%s:%t:%d:%d:%s:%d",
+	return fmt.Sprintf("commute:search:v13:%.3f:%.3f:%d:%d:%d:%d:%d:%s:%s:%t:%d:%d:%s:%d:%s",
 		qLat, qLng, p.MaxMinutes, p.MaxBudget, p.MaxCommuteBudget, p.MaxRent, p.MaxTotalBudget,
-		p.PropertyType, strings.Join(p.OriginLines, ","), p.VerifiedOnly, p.Workdays, p.WalkMaxM, p.Sort, p.Limit)
+		p.PropertyType, strings.Join(p.OriginLines, ","), p.VerifiedOnly, p.Workdays, p.WalkMaxM, p.Sort, p.Limit,
+		base64.RawURLEncoding.EncodeToString([]byte(p.Query)))
 }
 
 func haversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
@@ -486,6 +513,7 @@ func (s *Service) Search(ctx context.Context, raw SearchParams) (SearchResponse,
 			MaxTotalBudget:   p.MaxTotalBudget,
 			PropertyType:     p.PropertyType,
 			OriginLines:      p.OriginLines,
+			Query:            p.Query,
 			VerifiedOnly:     p.VerifiedOnly,
 			Workdays:         p.Workdays,
 			WalkMaxM:         p.WalkMaxM,
@@ -528,13 +556,24 @@ func matchesSearchFilters(candidate ListingResult, p SearchParams) bool {
 				rent = candidate.EstimatedRentTHB
 			}
 		}
-		return rent > 0 && rent <= p.MaxRent
+		if rent <= 0 || rent > p.MaxRent {
+			return false
+		}
 	}
-	return true
+	return p.Query == "" ||
+		strings.Contains(normalizeSearchText(candidate.TitleTH), p.Query) ||
+		strings.Contains(normalizeSearchText(candidate.TitleEN), p.Query) ||
+		strings.Contains(normalizeSearchText(candidate.District), p.Query) ||
+		strings.Contains(normalizeSearchText(candidate.OriginStation.NameTH), p.Query) ||
+		strings.Contains(normalizeSearchText(candidate.OriginStation.NameEN), p.Query)
 }
 
 // Compare evaluates 2-3 specific listings side-by-side against a target office location.
 func (s *Service) Compare(ctx context.Context, req CompareRequest) (CompareResponse, error) {
+	selections, err := indexCompareRouteSelections(req)
+	if err != nil {
+		return CompareResponse{}, err
+	}
 	workdays := req.Workdays
 	if workdays <= 0 {
 		workdays = 22
@@ -542,6 +581,10 @@ func (s *Service) Compare(ctx context.Context, req CompareRequest) (CompareRespo
 	walkMaxM := req.WalkMaxM
 	if walkMaxM <= 0 {
 		walkMaxM = 800
+	}
+	if len(selections) > 0 {
+		workdays = min(workdays, 31)
+		walkMaxM = min(walkMaxM, 2500)
 	}
 
 	nearest, err := s.repo.FindNearestStations(ctx, req.Office.Lat, req.Office.Lng, 4)
@@ -563,15 +606,34 @@ func (s *Service) Compare(ctx context.Context, req CompareRequest) (CompareRespo
 	if err != nil {
 		return CompareResponse{}, err
 	}
-	if len(records) == 0 {
+	if len(records) == 0 && len(selections) == 0 {
 		return CompareResponse{}, fmt.Errorf("no matching listings found")
 	}
 
-	bestStationOption := s.computeBestStationOptions(nearest, -1, walkMaxM)
+	var bestStationOption map[string]ReachableStation
+	if len(selections) < len(req.ListingIDs) {
+		bestStationOption = s.computeBestStationOptions(nearest, -1, walkMaxM)
+	}
+	pinnedOptions := make(map[string]map[string]ReachableStation)
+	for _, ns := range nearest {
+		if slices.ContainsFunc(req.RouteSelections, func(sel CompareRouteSelection) bool {
+			return sel.DestStationID == ns.Station.ID
+		}) {
+			pinnedOptions[ns.Station.ID] = s.stationOptionsToDestination(ns, -1, walkMaxM)
+		}
+	}
 
 	bestByListing := make(map[string]ListingResult, len(req.ListingIDs))
 	for _, rec := range records {
-		stOpt, ok := bestStationOption[rec.StationID]
+		selection, pinned := selections[rec.ID]
+		options := bestStationOption
+		if pinned {
+			if rec.StationID != selection.OriginStationID {
+				continue
+			}
+			options = pinnedOptions[selection.DestStationID]
+		}
+		stOpt, ok := options[rec.StationID]
 		if !ok {
 			continue
 		}
@@ -591,6 +653,8 @@ func (s *Service) Compare(ctx context.Context, req CompareRequest) (CompareRespo
 	for _, id := range req.ListingIDs {
 		if item, ok := bestByListing[id]; ok {
 			items = append(items, item)
+		} else if _, pinned := selections[id]; pinned {
+			return CompareResponse{}, fmt.Errorf("%w for listing %s. Refresh your search and choose the route again", ErrCompareRouteUnavailable, id)
 		}
 	}
 
@@ -606,63 +670,86 @@ func (s *Service) Compare(ctx context.Context, req CompareRequest) (CompareRespo
 	}, nil
 }
 
+func indexCompareRouteSelections(req CompareRequest) (map[string]CompareRouteSelection, error) {
+	if len(req.RouteSelections) == 0 {
+		return nil, nil
+	}
+	if len(req.RouteSelections) > 3 || len(req.RouteSelections) > len(req.ListingIDs) {
+		return nil, fmt.Errorf("%w: at most one route per listing can be selected", ErrInvalidCompareRouteSelection)
+	}
+	selections := make(map[string]CompareRouteSelection, len(req.RouteSelections))
+	for _, selection := range req.RouteSelections {
+		if !compareIDPattern.MatchString(selection.ListingID) ||
+			!compareIDPattern.MatchString(selection.OriginStationID) ||
+			!compareIDPattern.MatchString(selection.DestStationID) {
+			return nil, fmt.Errorf("%w: listing_id, origin_station_id and dest_station_id must be valid IDs", ErrInvalidCompareRouteSelection)
+		}
+		if !slices.Contains(req.ListingIDs, selection.ListingID) {
+			return nil, fmt.Errorf("%w: listing %s is missing from listing_ids", ErrInvalidCompareRouteSelection, selection.ListingID)
+		}
+		if _, duplicate := selections[selection.ListingID]; duplicate {
+			return nil, fmt.Errorf("%w: listing %s has more than one route", ErrInvalidCompareRouteSelection, selection.ListingID)
+		}
+		selections[selection.ListingID] = selection
+	}
+	return selections, nil
+}
+
 func (s *Service) computeBestStationOptions(nearest []NearestStation, maxMinutes int, walkMaxM int) map[string]ReachableStation {
 	best := make(map[string]ReachableStation)
-
 	for _, ns := range nearest {
-		officeAccess := transit.CalculateOfficeAccess(ns.DistanceM, walkMaxM)
-		maxRail := -1
-		if maxMinutes >= 0 {
-			maxRail = maxMinutes - officeAccess.Minutes
-			if maxRail < 0 {
-				continue
-			}
-		}
-
-		routes, err := s.graph.ReachableToDest(ns.Station.ID, maxRail)
-		if err != nil {
-			continue
-		}
-
-		for stationID, route := range routes {
-			waitMins := 0
-			if len(route.StationIDs) > 1 {
-				waitMins = transit.DefaultWaitMinutes
-			}
-			stationCommuteMins := waitMins + route.TotalRailMinutes + officeAccess.Minutes
-			if maxMinutes >= 0 && stationCommuteMins > maxMinutes {
-				continue
-			}
-
-			st, ok := s.graph.Station(stationID)
-			if !ok {
-				continue
-			}
-
-			var spPtr *StationPortalPrices
-			if sp, hasSP := s.portalPrices.Stations[stationID]; hasSP {
-				spCopy := sp
-				spPtr = &spCopy
-			}
-
-			candidate := ReachableStation{
-				Station:             st,
-				ZoneColor:           zoneColorForMinutes(stationCommuteMins),
-				CommuteMins:         stationCommuteMins,
-				OneWayFareTHB:       route.FareTHB,
-				Transfers:           route.TransferCount,
-				Route:               route,
-				OfficeAccess:        officeAccess,
-				StationPortalPrices: spPtr,
-			}
-
+		for stationID, candidate := range s.stationOptionsToDestination(ns, maxMinutes, walkMaxM) {
 			if prev, exists := best[stationID]; !exists || isBetterStationOption(candidate, prev) {
 				best[stationID] = candidate
 			}
 		}
 	}
-
 	return best
+}
+
+func (s *Service) stationOptionsToDestination(ns NearestStation, maxMinutes int, walkMaxM int) map[string]ReachableStation {
+	officeAccess := transit.CalculateOfficeAccess(ns.DistanceM, walkMaxM)
+	maxRail := -1
+	if maxMinutes >= 0 {
+		maxRail = maxMinutes - officeAccess.Minutes
+		if maxRail < 0 {
+			return nil
+		}
+	}
+	routes, err := s.graph.ReachableToDest(ns.Station.ID, maxRail)
+	if err != nil {
+		return nil
+	}
+
+	options := make(map[string]ReachableStation, len(routes))
+	for stationID, route := range routes {
+		stationCommuteMins := route.TotalRailMinutes + officeAccess.Minutes
+		if len(route.StationIDs) > 1 {
+			stationCommuteMins += transit.DefaultWaitMinutes
+		}
+		if maxMinutes >= 0 && stationCommuteMins > maxMinutes {
+			continue
+		}
+		st, ok := s.graph.Station(stationID)
+		if !ok {
+			continue
+		}
+		var spPtr *StationPortalPrices
+		if sp, hasSP := s.portalPrices.Stations[stationID]; hasSP {
+			spPtr = &sp
+		}
+		options[stationID] = ReachableStation{
+			Station:             st,
+			ZoneColor:           zoneColorForMinutes(stationCommuteMins),
+			CommuteMins:         stationCommuteMins,
+			OneWayFareTHB:       route.FareTHB,
+			Transfers:           route.TransferCount,
+			Route:               route,
+			OfficeAccess:        officeAccess,
+			StationPortalPrices: spPtr,
+		}
+	}
+	return options
 }
 
 func isBetterStationOption(cand, prev ReachableStation) bool {

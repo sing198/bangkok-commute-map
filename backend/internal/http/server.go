@@ -286,6 +286,7 @@ func (s *Server) handleCommuteSearch(c *gin.Context) {
 		MaxTotalBudget:   maxTotalBudget,
 		PropertyType:     c.Query("property_type"),
 		OriginLines:      strings.Split(c.Query("origin_lines"), ","),
+		Query:            c.Query("q"),
 		VerifiedOnly:     verifiedOnly,
 		Workdays:         workdays,
 		WalkMaxM:         walkMaxM,
@@ -324,7 +325,14 @@ func (s *Server) handleCommuteCompare(c *gin.Context) {
 
 	resp, err := s.commuteSvc.Compare(c.Request.Context(), req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		switch {
+		case errors.Is(err, commute.ErrInvalidCompareRouteSelection):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_route_selection"})
+		case errors.Is(err, commute.ErrCompareRouteUnavailable):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "route_unavailable"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
 		return
 	}
 

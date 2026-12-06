@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Award,
+  Check,
   Clock,
   ExternalLink,
+  Link2,
   MapPin,
   MessageSquarePlus,
   ShieldCheck,
-  Sparkles,
   TrainFront,
   X,
   Zap,
@@ -17,6 +18,11 @@ import {
   type ListingResult,
 } from '../types/commute';
 import { buildGoogleMapsUrl, getRealPriceLinks } from '../utils/externalLinks';
+import {
+  formatRentSnapshotDate,
+  getListingRentRange,
+  type ListingRentRange,
+} from '../utils/rentPricing';
 import { getLineMeta, getStationShortCode } from '../utils/transitLines';
 
 interface CompareModalProps {
@@ -26,7 +32,13 @@ interface CompareModalProps {
   data: CompareResponse | null;
   onClose: () => void;
   onSharePrice: (listing: ListingResult, rentTHB: number) => void;
+  useSelectedRoutes?: boolean;
+  onChangeUseSelectedRoutes?: (enabled: boolean) => void;
+  onShare?: () => void;
+  shareStatus?: 'idle' | 'copied' | 'failed';
 }
+
+type RentOverride = { kind: 'manual'; amount: string } | { kind: 'station'; range: ListingRentRange };
 
 export function CompareModal({
   open,
@@ -35,51 +47,48 @@ export function CompareModal({
   data,
   onClose,
   onSharePrice,
+  useSelectedRoutes = true,
+  onChangeUseSelectedRoutes,
+  onShare,
+  shareStatus = 'idle',
 }: CompareModalProps) {
-  // User-entered real rent per listing ID (pre-populated ONLY from verified crowdsourced prices)
-  const [customRents, setCustomRents] = useState<Record<string, string>>({});
+  const [rentOverrides, setRentOverrides] = useState<Record<string, RentOverride | undefined>>({});
+  const closeButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!data) return;
-    setCustomRents((prev) => {
-      const next: Record<string, string> = {};
-      for (const item of data.items) {
-        if (prev[item.id] !== undefined) {
-          next[item.id] = prev[item.id];
-        } else if (item.price_status === 'verified' && item.monthly_rent_thb > 0) {
-          next[item.id] = String(item.monthly_rent_thb);
-        } else {
-          next[item.id] = '';
-        }
-      }
-      return next;
-    });
-  }, [data]);
+    if (!open) return;
+    const previous = document.activeElement;
+    closeButton.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
 
-  const items = data?.items ?? [];
-
-  // Compute live effective rent & true monthly cost per item
-  const computed = items.map((item) => {
-    const raw = (customRents[item.id] || '').replace(/[^0-9]/g, '');
-    const parsedRent = raw ? parseInt(raw, 10) : 0;
-    const hasRent = parsedRent > 0;
-    const trueMonthly = hasRent ? parsedRent + item.cost.monthly_commute_thb : 0;
-    const isCustomTyped =
-      hasRent &&
-      (item.price_status !== 'verified' || parsedRent !== item.monthly_rent_thb);
-    return { item, rent: parsedRent, hasRent, trueMonthly, isCustomTyped };
+  const computed = (data?.items ?? []).map((item) => {
+    const buildingRent = getListingRentRange(item);
+    const override = rentOverrides[item.id];
+    const reference = override?.kind === 'station' ? override.range : buildingRent;
+    const amount = override?.kind === 'manual' ? override.amount : reference?.median.toString() ?? '';
+    const parsedRent = Number(amount);
+    const rent = Number.isSafeInteger(parsedRent) && parsedRent > 0 ? parsedRent : 0;
+    const rentKind = override?.kind ?? (item.price_status === 'verified' ? 'verified' : 'market');
+    const isEstimate = rentKind === 'market' || rentKind === 'station';
+    const monthlyCommute = item.cost.monthly_commute_thb;
+    const total = rent > 0 ? rent + monthlyCommute : 0;
+    return { item, buildingRent, reference, override, amount, rent, rentKind, isEstimate, total };
   });
 
-  const allHaveRent = computed.length > 0 && computed.every((c) => c.hasRent);
-  const maxTrueCost = allHaveRent
-    ? Math.max(...computed.map((c) => c.trueMonthly), 1)
+  const allHaveRent = computed.length > 0 && computed.every((c) => c.rent > 0);
+  const hasEstimate = computed.some((c) => c.rent > 0 && c.isEstimate);
+  const maxTotal = allHaveRent
+    ? Math.max(...computed.map((c) => c.total))
     : 1;
-  const minTrueCost = allHaveRent
-    ? Math.min(...computed.map((c) => c.trueMonthly))
+  const minTotal = allHaveRent
+    ? Math.min(...computed.map((c) => c.total))
     : 0;
-  const maxTrueSavings = allHaveRent ? maxTrueCost - minTrueCost : 0;
+  const totalDifference = allHaveRent ? maxTotal - minTotal : 0;
 
   const maxCommuteCost = computed.length > 0
     ? Math.max(...computed.map((c) => c.item.cost.monthly_commute_thb), 1)
@@ -98,46 +107,9 @@ export function CompareModal({
     ? Math.min(...computed.map((c) => c.item.cost.one_way_minutes))
     : 0;
 
-  const hasTrueCostDiff = allHaveRent && maxTrueSavings > 0;
+  const hasTotalDiff = allHaveRent && totalDifference > 0;
   const hasCommuteCostDiff = !allHaveRent && maxCommuteSavings > 0;
   const hasTimeDiff = Boolean(data && data.summary.max_monthly_hours_saved > 0);
-
-  const getSuggestedRent = (item: ListingResult): number => {
-    if (item.price_status === 'verified' && item.monthly_rent_thb > 0) {
-      return item.monthly_rent_thb;
-    }
-    if (
-      (item.price_tier === 'portal_building' ||
-        item.price_tier === 'market_har' ||
-        item.price_tier === 'market_kaggle') &&
-      (item.estimated_rent_thb ?? 0) > 0
-    ) {
-      return item.estimated_rent_thb ?? 0;
-    }
-    if (item.station_rent_benchmark && item.station_rent_benchmark.median_monthly_thb > 0) {
-      return item.station_rent_benchmark.median_monthly_thb;
-    }
-    return 0;
-  };
-
-  const canAutoFillAny =
-    !allHaveRent &&
-    computed.some((c) => !c.hasRent && getSuggestedRent(c.item) > 0);
-
-  const handleAutoFillAllMarketRents = () => {
-    setCustomRents((prev) => {
-      const next = { ...prev };
-      for (const c of computed) {
-        if (!c.hasRent) {
-          const suggested = getSuggestedRent(c.item);
-          if (suggested > 0) {
-            next[c.item.id] = String(suggested);
-          }
-        }
-      }
-      return next;
-    });
-  };
 
   return (
     <div
@@ -145,121 +117,102 @@ export function CompareModal({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="compare-title"
+        className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onClose();
+        }}
       >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              เปรียบเทียบทำเลจากข้อมูลจริง (Commute &amp; True Monthly Cost)
+        <header className="border-b border-slate-200 px-4 py-3 sm:px-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="compare-title" className="text-base font-bold text-slate-900 sm:text-lg">
+              เปรียบเทียบที่พัก
             </h2>
-            {data && (
-              <p className="text-xs text-slate-500">
-                คำนวณจากวันเข้าออฟฟิศ {data.workdays} วัน/เดือน • ไป-กลับ รวมค่ารถไฟฟ้าจริงและค่าวินมอเตอร์ไซค์ • กดลิงก์เช็กราคาห้องจริงแล้วกรอกเทียบได้เลย
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-6">
-          {loading ? (
-            <div className="py-16 text-center text-sm text-slate-500">
-              กำลังคำนวณเปรียบเทียบค่าเดินทางและเวลาเดินทาง...
+            <div className="flex shrink-0 items-center gap-1">
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={onShare}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                >
+                  {shareStatus === 'copied' ? <Check aria-hidden="true" className="h-3.5 w-3.5" /> : <Link2 aria-hidden="true" className="h-3.5 w-3.5" />}
+                  {shareStatus === 'copied' ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}
+                </button>
+              )}
+              <button
+                ref={closeButton}
+                type="button"
+                onClick={onClose}
+                aria-label="ปิดการเปรียบเทียบ"
+                className="grid h-11 w-11 place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
+          </div>
+          {onShare && (
+            <div role="status" className={shareStatus === 'failed' ? 'mt-1 text-right text-[11px] text-rose-700' : 'sr-only'}>
+              {shareStatus === 'copied' && 'คัดลอกลิงก์การเปรียบเทียบแล้ว'}
+              {shareStatus === 'failed' && 'คัดลอกลิงก์ไม่ได้ ลองคัดลอกจากแถบที่อยู่'}
+            </div>
+          )}
+          {onChangeUseSelectedRoutes && (
+            <div role="group" aria-label="ที่มาของเส้นทาง" className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 sm:max-w-sm">
+              {([
+                [true, 'เส้นทางจากผลค้นหา'],
+                [false, 'คำนวณเส้นทางใหม่'],
+              ] as const).map(([selected, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={useSelectedRoutes === selected}
+                  onClick={() => onChangeUseSelectedRoutes(selected)}
+                  className={`rounded-md px-2 py-1.5 text-xs font-semibold ${
+                    useSelectedRoutes === selected
+                      ? 'bg-white text-indigo-700 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6" aria-busy={loading}>
+          {loading ? (
+            <p role="status" className="py-12 text-center text-sm text-slate-500">กำลังคำนวณเส้นทางและค่าเดินทาง…</p>
           ) : error ? (
-            <div className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</div>
+            <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>
           ) : data && computed.length > 0 ? (
-            <div className="space-y-5">
-              {/* Insight Banner */}
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-emerald-50 p-4">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
-                    <Sparkles className="h-5 w-5" />
+            <div className="space-y-4">
+              <section className="rounded-2xl border border-indigo-100 bg-indigo-50/60 px-3 py-2.5 sm:px-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <h3 className="text-sm font-bold text-slate-900">ส่วนต่างระหว่างที่พัก</h3>
+                  <p className="text-[11px] text-slate-600">ไป-กลับ {data.workdays} วัน/เดือน</p>
+                </div>
+                <dl className="mt-1 grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <dt className="text-slate-600">
+                      {allHaveRent ? (hasEstimate ? 'ยอดรวมประมาณ (ค่ากลาง)' : 'ยอดรวมค่าเช่าและเดินทาง') : 'ค่าเดินทาง'}
+                    </dt>
+                    <dd className="font-semibold text-emerald-800">
+                      ฿{(allHaveRent ? totalDifference : maxCommuteSavings).toLocaleString()}/เดือน
+                    </dd>
                   </div>
                   <div>
-                    <div className="text-xs font-semibold uppercase tracking-wider text-indigo-700">
-                      สรุป Trade-off จากข้อมูลจริง
-                    </div>
-                    <p className="mt-0.5 text-sm text-slate-800">
-                      {allHaveRent ? (
-                        hasTrueCostDiff && hasTimeDiff ? (
-                          <>
-                            ส่วนต่างค่าครองชีพรวมจริงสูงสุด{' '}
-                            <strong className="text-emerald-700">
-                              ฿{maxTrueSavings.toLocaleString()}/เดือน
-                            </strong>{' '}
-                            และส่วนต่างเวลาชีวิตบนถนนสูงสุด{' '}
-                            <strong className="text-indigo-700">
-                              {data.summary.max_monthly_hours_saved} ชั่วโมง/เดือน
-                            </strong>
-                          </>
-                        ) : !hasTrueCostDiff && hasTimeDiff ? (
-                          <>
-                            ทุกทำเลมีค่าครองชีพรวมจริงเท่ากันที่{' '}
-                            <strong className="text-slate-900">
-                              ฿{minTrueCost.toLocaleString()}/เดือน
-                            </strong>{' '}
-                            — ประหยัดเวลาชีวิตบนถนนได้สูงสุด{' '}
-                            <strong className="text-indigo-700">
-                              {data.summary.max_monthly_hours_saved} ชั่วโมง/เดือน
-                            </strong>
-                          </>
-                        ) : hasTrueCostDiff && !hasTimeDiff ? (
-                          <>
-                            ทุกทำเลใช้เวลาเดินทางเท่ากันที่{' '}
-                            <strong className="text-slate-900">
-                              {computed[0].item.cost.monthly_commute_hours} ชม./เดือน
-                            </strong>{' '}
-                            — ประหยัดค่าครองชีพรวมได้สูงสุด{' '}
-                            <strong className="text-emerald-700">
-                              ฿{maxTrueSavings.toLocaleString()}/เดือน
-                            </strong>
-                          </>
-                        ) : (
-                          <>
-                            ทุกทำเลมีค่าครองชีพรวมและเวลาเดินทางเท่ากัน (฿
-                            {minTrueCost.toLocaleString()}/เดือน •{' '}
-                            {computed[0].item.cost.monthly_commute_hours} ชม./เดือน)
-                          </>
-                        )
-                      ) : (
-                        <>
-                          ส่วนต่างค่าเดินทางจริงสูงสุด{' '}
-                          <strong className="text-emerald-700">
-                            ฿{maxCommuteSavings.toLocaleString()}/เดือน
-                          </strong>{' '}
-                          และส่วนต่างเวลาชีวิตบนถนนสูงสุด{' '}
-                          <strong className="text-indigo-700">
-                            {data.summary.max_monthly_hours_saved} ชั่วโมง/เดือน
-                          </strong>{' '}
-                          <span className="text-xs text-slate-500">
-                            (กรอกค่าเช่าจริงด้านล่างให้ครบเพื่อคำนวณค่าครองชีพรวมจริง)
-                          </span>
-                        </>
-                      )}
-                    </p>
+                    <dt className="text-slate-600">เวลาเดินทาง</dt>
+                    <dd className="font-semibold text-indigo-800">{data.summary.max_monthly_hours_saved} ชม./เดือน</dd>
                   </div>
-                </div>
-                {canAutoFillAny && (
-                  <button
-                    type="button"
-                    onClick={handleAutoFillAllMarketRents}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-teal-700"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    เติมราคาตลาดจริงทั้งหมด
-                  </button>
+                </dl>
+                {!allHaveRent && (
+                  <p className="mt-1 text-[11px] text-slate-600">เพิ่มค่าเช่าให้ครบเพื่อเปรียบเทียบยอดรวม</p>
                 )}
-              </div>
+              </section>
 
               {/* Side-by-Side Cards */}
               <div
@@ -267,8 +220,12 @@ export function CompareModal({
                   computed.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'
                 }`}
               >
-                {computed.map(({ item, rent, hasRent, trueMonthly, isCustomTyped }) => {
-                  const isCheapestTotal = hasTrueCostDiff && trueMonthly === minTrueCost;
+                {computed.map(({ item, buildingRent, reference, override, amount, rent, rentKind, isEstimate, total }) => {
+                  const hasRent = rent > 0;
+                  const hasRange = isEstimate && reference !== null && reference.min < reference.max;
+                  const snapshotDate = formatRentSnapshotDate(reference?.updatedAt);
+                  const stationRent = item.station_rent_benchmark;
+                  const isCheapestTotal = hasTotalDiff && total === minTotal;
                   const isCheapestCommute =
                     hasCommuteCostDiff &&
                     item.cost.monthly_commute_thb === minCommuteCost;
@@ -278,13 +235,13 @@ export function CompareModal({
 
                   const highlightEmerald = isCheapestTotal || isCheapestCommute;
                   const highlightIndigo =
-                    !highlightEmerald && !hasTrueCostDiff && !hasCommuteCostDiff && isFastest;
+                    !highlightEmerald && !hasTotalDiff && !hasCommuteCostDiff && isFastest;
 
                   const rentPct = allHaveRent
-                    ? Math.round((rent / maxTrueCost) * 100)
+                    ? Math.round((rent / maxTotal) * 100)
                     : 0;
                   const commutePct = allHaveRent
-                    ? Math.round((item.cost.monthly_commute_thb / maxTrueCost) * 100)
+                    ? Math.round((item.cost.monthly_commute_thb / maxTotal) * 100)
                     : Math.round((item.cost.monthly_commute_thb / maxCommuteCost) * 100);
                   const hoursPct = Math.round(
                     (item.cost.monthly_commute_hours / maxHours) * 100
@@ -306,7 +263,7 @@ export function CompareModal({
                         {isCheapestTotal && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
                             <Award className="h-3 w-3" />
-                            รวมจริงถูกสุด
+                            {hasEstimate ? 'ยอดรวมประมาณต่ำสุด' : 'ยอดรวมต่ำสุด'}
                           </span>
                         )}
                         {isCheapestCommute && (
@@ -396,108 +353,95 @@ export function CompareModal({
                         );
                       })()}
 
-                      {/* Interactive Real Rent Input */}
                       <div className="mt-3">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <label className="font-semibold text-slate-700">
-                            ค่าเช่าจริง (฿/เดือน)
-                          </label>
-                          {item.price_status === 'verified' && !isCustomTyped && (
-                            <span className="inline-flex items-center gap-0.5 font-semibold text-emerald-700">
-                              <ShieldCheck className="h-3 w-3" />
-                              จากผู้เช่า ({item.verified_report_count})
-                            </span>
+                        <label htmlFor={`compare-rent-${item.id}`} className="text-[11px] font-semibold text-slate-700">
+                          ค่าเช่าที่ใช้เทียบ (บาท/เดือน)
+                        </label>
+                        <input
+                          id={`compare-rent-${item.id}`}
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          step={1}
+                          value={amount}
+                          aria-describedby={hasRent ? `compare-rent-source-${item.id}` : undefined}
+                          onChange={(e) => {
+                            const nextAmount = e.currentTarget.value;
+                            setRentOverrides((prev) => ({ ...prev, [item.id]: { kind: 'manual', amount: nextAmount } }));
+                          }}
+                          placeholder="กรอกค่าเช่าที่ทราบ"
+                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-900 placeholder:text-xs placeholder:font-normal placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        />
+                        {hasRent && (
+                          <p id={`compare-rent-source-${item.id}`} className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                            {rentKind === 'verified' && (
+                              <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                                <ShieldCheck className="h-3 w-3" />
+                                {reference?.source} ({item.verified_report_count} รายงาน)
+                              </span>
+                            )}
+                            {rentKind === 'market' && `ค่าเช่าอ้างอิงรายตึก · ${reference?.source}`}
+                            {rentKind === 'station' && `ค่าเช่าอ้างอิงรอบสถานี · ${reference?.source}`}
+                            {rentKind === 'manual' && 'ราคาที่กรอกเอง'}
+                            {rentKind !== 'manual' && snapshotDate && ` · ข้อมูล ณ ${snapshotDate}`}
+                            {hasRange && (
+                              <span className="block">ช่วงค่าเช่า ฿{reference.min.toLocaleString()}–฿{reference.max.toLocaleString()}</span>
+                            )}
+                          </p>
+                        )}
+                        <div className="flex flex-col items-start gap-1">
+                          {buildingRent && override && (
+                            <button
+                              type="button"
+                              onClick={() => setRentOverrides((prev) => ({ ...prev, [item.id]: undefined }))}
+                              className="mt-1 text-left text-[11px] font-semibold text-teal-700 hover:underline"
+                            >
+                              ใช้ค่าเช่าจาก {buildingRent.source} ฿{buildingRent.median.toLocaleString()}
+                            </button>
+                          )}
+                          {!buildingRent && !hasRent && stationRent && stationRent.median_monthly_thb > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const median = stationRent.median_monthly_thb;
+                                const range = {
+                                  min: stationRent.p25_monthly_thb > 0 ? Math.min(stationRent.p25_monthly_thb, median) : median,
+                                  median,
+                                  max: Math.max(stationRent.p75_monthly_thb, median),
+                                  source: `${stationRent.source} · ${item.origin_station.name_th}`,
+                                  updatedAt: stationRent.snapshot_date,
+                                };
+                                setRentOverrides((prev) => ({ ...prev, [item.id]: { kind: 'station', range } }));
+                              }}
+                              className="mt-1 text-left text-[11px] font-semibold text-sky-700 hover:underline"
+                            >
+                              ใช้ค่าเช่าอ้างอิงรอบสถานี ~฿{stationRent.median_monthly_thb.toLocaleString()}
+                            </button>
+                          )}
+                          {rentKind === 'manual' && rent >= 1500 && rent <= 500000 && rent !== item.monthly_rent_thb && (
+                            <button
+                              type="button"
+                              onClick={() => onSharePrice(item, rent)}
+                              className="mt-1 inline-flex items-center gap-1 text-left text-[11px] font-semibold text-emerald-700 hover:underline"
+                            >
+                              <MessageSquarePlus className="h-3 w-3 shrink-0" />
+                              แจ้งค่าเช่าที่กรอก ฿{rent.toLocaleString()}
+                            </button>
                           )}
                         </div>
-                        <input
-                          type="number"
-                          min={0}
-                          max={500000}
-                          step={500}
-                          value={customRents[item.id] ?? ''}
-                          onChange={(e) =>
-                            setCustomRents((prev) => ({
-                              ...prev,
-                              [item.id]: e.target.value,
-                            }))
-                          }
-                          placeholder={
-                            (item.price_tier === 'portal_building' ||
-                              item.price_tier === 'market_har' ||
-                              item.price_tier === 'market_kaggle') &&
-                            (item.estimated_rent_thb ?? 0) > 0
-                              ? `ราคาจริง ฿${item.estimated_rent_thb?.toLocaleString()} (${item.price_source || 'ตลาด'})`
-                              : item.station_rent_benchmark
-                                ? `รอบสถานี ~฿${item.station_rent_benchmark.median_monthly_thb.toLocaleString()} (${item.station_rent_benchmark.source})`
-                                : 'เช็กลิงก์แล้วกรอก เช่น 12500'
-                          }
-                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-900 placeholder:text-xs placeholder:font-normal placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                        />
-                        {!hasRent &&
-                          ((item.price_tier === 'portal_building' ||
-                            item.price_tier === 'market_har' ||
-                            item.price_tier === 'market_kaggle') &&
-                          (item.estimated_rent_thb ?? 0) > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCustomRents((prev) => ({
-                                  ...prev,
-                                  [item.id]: String(item.estimated_rent_thb),
-                                }))
-                              }
-                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-teal-700 hover:underline"
-                            >
-                              ใช้ราคาจริง ({item.price_tier === 'portal_building' ? item.price_source : item.price_tier === 'market_har' ? 'HAR' : 'Kaggle'}) ฿
-                              {item.estimated_rent_thb?.toLocaleString()} เทียบเลย
-                            </button>
-                          ) : item.station_rent_benchmark ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCustomRents((prev) => ({
-                                  ...prev,
-                                  [item.id]: String(item.station_rent_benchmark?.median_monthly_thb ?? ''),
-                                }))
-                              }
-                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 hover:underline"
-                            >
-                              ใช้ค่ากลางรอบสถานี ~฿
-                              {item.station_rent_benchmark.median_monthly_thb.toLocaleString()} ({item.station_rent_benchmark.source})
-                            </button>
-                          ) : null)}
-                        {isCustomTyped && rent >= 1500 && (
-                          <button
-                            type="button"
-                            onClick={() => onSharePrice(item, rent)}
-                            className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
-                          >
-                            <MessageSquarePlus className="h-3 w-3" />
-                            แชร์ราคา ฿{rent.toLocaleString()} ลงระบบให้คนอื่น
-                          </button>
-                        )}
                       </div>
 
-                      {/* Big Metric Box: True Monthly Cost (if rent entered) OR Monthly Commute Cost */}
                       <div className="mt-3 rounded-xl bg-slate-900 px-4 py-3 text-white">
-                        {hasRent ? (
-                          <>
-                            <div className="text-[11px] text-slate-300">
-                              ค่าครองชีพรวมจริง / เดือน
-                            </div>
-                            <div className="text-2xl font-extrabold">
-                              ฿{trueMonthly.toLocaleString()}
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="text-[11px] text-slate-300">
-                              ค่าเดินทางจริง / เดือน
-                            </div>
-                            <div className="text-2xl font-extrabold">
-                              ฿{item.cost.monthly_commute_thb.toLocaleString()}
-                            </div>
-                          </>
+                        <div className="text-[11px] text-slate-300">
+                          {hasRent ? (isEstimate ? 'เช่า + เดินทางโดยประมาณ / เดือน' : 'เช่า + เดินทาง / เดือน') : 'ค่าเดินทาง / เดือน'}
+                        </div>
+                        <div className="text-2xl font-extrabold">
+                          {hasRent && isEstimate ? '~' : ''}฿{(hasRent ? total : item.cost.monthly_commute_thb).toLocaleString()}
+                        </div>
+                        {hasRange && (
+                          <div className="mt-1 text-[11px] text-slate-300">
+                            ช่วงยอดรวม ฿{(reference.min + item.cost.monthly_commute_thb).toLocaleString()}–฿{(reference.max + item.cost.monthly_commute_thb).toLocaleString()}
+                          </div>
                         )}
                       </div>
 
@@ -506,7 +450,7 @@ export function CompareModal({
                         {allHaveRent ? (
                           <>
                             <div className="flex justify-between text-xs">
-                              <span className="text-slate-600">ค่าเช่าจริง + ค่าเดินทาง</span>
+                              <span className="text-slate-600">{isEstimate ? 'ค่าเช่าอ้างอิง + ค่าเดินทาง' : 'ค่าเช่า + ค่าเดินทาง'}</span>
                               <span className="font-semibold text-slate-900">
                                 ฿{rent.toLocaleString()} + ฿
                                 {item.cost.monthly_commute_thb.toLocaleString()}
@@ -526,7 +470,7 @@ export function CompareModal({
                         ) : (
                           <>
                             <div className="flex justify-between text-xs">
-                              <span className="text-slate-600">ค่าเดินทางจริง / เดือน</span>
+                              <span className="text-slate-600">ค่าเดินทาง / เดือน</span>
                               <span className="font-semibold text-amber-700">
                                 ฿{item.cost.monthly_commute_thb.toLocaleString()}
                               </span>

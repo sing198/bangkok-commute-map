@@ -61,6 +61,8 @@ $$\text{MonthlyCommuteHours} = \frac{\text{OneWayMinutes} \times 2 \times \text{
 
 ตั้งงบรวมต่อเดือนจากค่าเช่าที่ผู้เช่ายืนยันหรือราคากลางรายตึก บวกค่าเดินทางตามจำนวนวันเข้าออฟฟิศ ตัวกรองงบรวมใช้กับที่พักที่มีข้อมูลค่าเช่ารายตึก และค่ารวมจากราคากลางจะแสดงเป็นค่าประมาณ
 
+ผลค้นหาและหน้าเปรียบเทียบแสดงช่วงยอดรวมจากราคาอ้างอิงรายตึก ใช้ปุ่มแชร์ลิงก์เพื่อเปิดค้างไว้พร้อมจุดหมาย ตัวกรอง และรายการที่เลือกเทียบ การค้นหาครั้งล่าสุดบันทึกไว้ในเบราว์เซอร์สำหรับเปิดดูต่อ
+
 ### 5. Upstash Redis Caching + Observability
 - **Coordinate Quantization**: ปัดพิกัดหมุดออฟฟิศเป็นทศนิยม 3 ตำแหน่ง (~100 ม.) เพื่อให้จุดใกล้กันแชร์แคชได้ (TTL 15 นาที) พร้อมปักหมุด Vercel Services `sin1` (สิงคโปร์) คู่กับ Supabase PostGIS & Upstash Redis
 - **Visible Proof**: แนบ HTTP headers `X-Cache: HIT|MISS` และ `X-Query-Time-Ms` แสดงผลสดใน UI
@@ -81,6 +83,8 @@ $$\text{MonthlyCommuteHours} = \frac{\text{OneWayMinutes} \times 2 \times \text{
 | `POST` | `/api/listings/:id/price-reports` | ส่งรายงานราคาเช่าจริงพร้อมลิงก์อ้างอิง (rate limit ต่อ IP-hash + outlier detection + ล้างแคชอัตโนมัติ) |
 
 ตัวกรอง `max_total_budget` (บาท/เดือน), `max_rent`, `property_type` (`condo` หรือ `apartment`) และ `origin_lines` (รหัสสายรถไฟฟ้าฝั่งที่พักคั่นด้วยจุลภาค เช่น `BTS_SUK,MRT_BL`) ทำงานก่อนจำกัดผลลัพธ์ ใช้ร่วมกับ `max_commute_budget` และ `verified_only` ได้ ฟิลด์ `monthly_total_thb` แสดงค่าเช่าบวกค่าเดินทางเมื่อมีราคาเช่ารายตึก
+
+พารามิเตอร์ `q` ค้นชื่อที่พัก สถานีต้นทาง หรือเขตจากผลที่ตรงเงื่อนไขก่อนจำกัดจำนวนรายการ หน้า Compare ส่ง `route_selections` พร้อม `listing_id`, `origin_station_id` และ `dest_station_id` เพื่อคำนวณเวลาและค่าเดินทางตามเส้นทางที่เลือกไว้
 
 ---
 

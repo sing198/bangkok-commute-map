@@ -207,6 +207,7 @@ export interface SearchResponse {
     max_commute_budget: number;
     property_type?: '' | Exclude<PropertyTypeFilter, 'all'>;
     origin_lines?: string[];
+    q?: string;
     verified_only: boolean;
     workdays: number;
     walk_max_m: number;
@@ -219,6 +220,12 @@ export interface SearchResponse {
   nearest_office_stations: NearestStation[];
   reachable_stations: ReachableStation[];
   listings: ListingResult[];
+}
+
+export interface CompareRouteSelection {
+  listing_id: string;
+  origin_station_id: string;
+  dest_station_id: string;
 }
 
 export interface CompareSummary {

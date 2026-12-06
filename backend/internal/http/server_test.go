@@ -79,6 +79,34 @@ func TestSearchAndCompareValidation(t *testing.T) {
 	}
 }
 
+func TestCompareRejectsInvalidRouteSelections(t *testing.T) {
+	// Invalid route selections must be rejected before the service reads the database.
+	svc := commute.NewService(nil, nil, nil)
+	router := NewRouter(nil, nil, svc, "*")
+	payload := bytes.NewBufferString(`{
+		"office":{"lat":13.7367,"lng":100.5603},
+		"listing_ids":["LST_1908","LST_2968"],
+		"route_selections":[
+			{"listing_id":"LST_1908","origin_station_id":"MRT_BL23","dest_station_id":"MRT_BL22"},
+			{"listing_id":"LST_1908","origin_station_id":"BTS_E5","dest_station_id":"BTS_E4"}
+		]
+	}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/commute/compare", payload)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	var body struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("expected structured JSON error, got %q (%v)", rec.Body.String(), err)
+	}
+	if rec.Code != http.StatusBadRequest || body.Code != "invalid_route_selection" || body.Error == "" {
+		t.Fatalf("expected duplicate route selection to fail with a 400 response, got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestTransitNetworkEndpoint(t *testing.T) {
 	stations := []transit.Station{
 		{ID: "BTS_CEN", NameTH: "สยาม", NameEN: "Siam", LineCode: "BTS_SUK", Operator: "BTS", Lat: 13.7456, Lng: 100.5341},

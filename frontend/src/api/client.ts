@@ -1,5 +1,6 @@
 import type {
   CompareResponse,
+  CompareRouteSelection,
   ListPriceReportsResponse,
   OfficePoint,
   OfficePreset,
@@ -36,6 +37,7 @@ export async function searchCommute(
   filters: SearchFilters,
   sort: SortMode,
   originLines: string,
+  query: string,
   signal: AbortSignal
 ): Promise<{ data: SearchResponse; telemetry: TelemetryInfo }> {
   const qs = new URLSearchParams({
@@ -53,6 +55,7 @@ export async function searchCommute(
   });
   if (filters.propertyType !== 'all') qs.set('property_type', filters.propertyType);
   if (originLines) qs.set('origin_lines', originLines);
+  if (query) qs.set('q', query);
 
   const res = await fetch(`${API_BASE}/api/commute/search?${qs.toString()}`, { signal });
   if (!res.ok) {
@@ -76,20 +79,27 @@ export async function compareListings(
   office: OfficePoint,
   workdays: number,
   walkMaxM: number,
-  listingIds: string[]
+  listingIds: string[],
+  routeSelections: CompareRouteSelection[],
+  signal: AbortSignal
 ): Promise<CompareResponse> {
   const res = await fetch(`${API_BASE}/api/commute/compare`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({
       office,
       workdays,
       walk_max_m: walkMaxM,
       listing_ids: listingIds,
+      route_selections: routeSelections.length > 0 ? routeSelections : undefined,
     }),
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    if (body.code === 'route_unavailable') {
+      throw new Error('เส้นทางที่บันทึกไว้ใช้ไม่ได้แล้ว ลองเลือกคำนวณเส้นทางใหม่');
+    }
     throw new Error(body.error || `Compare failed (${res.status})`);
   }
   return (await res.json()) as CompareResponse;

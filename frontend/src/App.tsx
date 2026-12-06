@@ -14,6 +14,7 @@ import { ListingDrawer } from './components/ListingDrawer';
 import { PriceReportModal } from './components/PriceReportModal';
 import type {
   CompareResponse,
+  CompareRouteSelection,
   ListingResult,
   NetworkEdge,
   OfficePoint,
@@ -25,6 +26,11 @@ import type {
   Station,
   TelemetryInfo,
 } from './types/commute';
+import {
+  buildSharedSearchUrl,
+  parseSharedSearch,
+  type SharedSearchState,
+} from './utils/sharedSearch';
 import {
   getLineMeta,
   getStationShortCode,
@@ -46,33 +52,87 @@ const DEFAULT_FILTERS: SearchFilters = {
 };
 const EMPTY_LISTINGS: ListingResult[] = [];
 const EMPTY_REACHABLE_STATIONS: ReachableStation[] = [];
+const EMPTY_ORIGIN_LINES: TransitLineKey[] = [];
+const SAVED_SEARCH_KEY = 'bangkok-commute-map:search';
+const DEFAULT_SHARED_SEARCH: SharedSearchState = {
+  office: DEFAULT_OFFICE,
+  activePresetId: 'asok',
+  placeLabel: null,
+  stationId: null,
+  filters: DEFAULT_FILTERS,
+  sortMode: 'time',
+  originLines: [],
+  query: '',
+  comparePicks: [],
+  compareOpen: false,
+  useSelectedRoutes: true,
+};
 
 type MobileTab = 'map' | 'list' | 'filters';
 
+function readInitialSearch() {
+  const url = new URL(window.location.href);
+  const shared = parseSharedSearch(url, DEFAULT_SHARED_SEARCH);
+  if (shared) return { state: shared, openedFromLink: true };
+
+  try {
+    const saved = window.localStorage.getItem(SAVED_SEARCH_KEY);
+    if (saved) {
+      url.search = saved;
+      const search = parseSharedSearch(url, DEFAULT_SHARED_SEARCH);
+      if (search) return { state: search, openedFromLink: false };
+    }
+  } catch {
+    // The search still works when browser storage is disabled.
+  }
+  return { state: DEFAULT_SHARED_SEARCH, openedFromLink: false };
+}
+
+function routeSelection(listing: ListingResult): CompareRouteSelection {
+  return {
+    listing_id: listing.id,
+    origin_station_id: listing.origin_station.id,
+    dest_station_id: listing.dest_station.id,
+  };
+}
+
 export default function App() {
+  const [{ state: initialSearch, openedFromLink }] = useState(readInitialSearch);
+  const [showShareLinkInAddress, setShowShareLinkInAddress] = useState(openedFromLink);
   const [presets, setPresets] = useState<OfficePreset[]>([]);
   const [allStations, setAllStations] = useState<Station[]>([]);
   const [networkEdges, setNetworkEdges] = useState<NetworkEdge[]>([]);
-  const [activePresetId, setActivePresetId] = useState<string | null>('asok');
-  const [selectedPlaceLabel, setSelectedPlaceLabel] = useState<string | null>(null);
-  const [selectedStation, setSelectedStation] = useState<Station | null>(null);
+  const [activePresetId, setActivePresetId] = useState(initialSearch.activePresetId);
+  const [selectedPlaceLabel, setSelectedPlaceLabel] = useState(initialSearch.placeLabel);
+  const [selectedStationId, setSelectedStationId] = useState(initialSearch.stationId);
+  const selectedStation = allStations.find((station) => station.id === selectedStationId) ?? null;
   const [lineHighlight, setLineHighlight] = useState<{
     lines: TransitLineKey[];
     inspected: TransitLineKey | null;
     fitTick: number;
     filterOnly: boolean;
-  }>({ lines: [], inspected: null, fitTick: 0, filterOnly: false });
-  const [office, setOffice] = useState<OfficePoint>(DEFAULT_OFFICE);
-  const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
-  const [mobileTab, setMobileTab] = useState<MobileTab>('map');
+  }>({
+    lines: initialSearch.originLines,
+    inspected: null,
+    fitTick: 0,
+    filterOnly: initialSearch.originLines.length > 0,
+  });
+  const [office, setOffice] = useState(initialSearch.office);
+  const [filters, setFilters] = useState(initialSearch.filters);
+  const [query, setQuery] = useState(initialSearch.query);
+  const [mobileTab, setMobileTab] = useState<MobileTab>(
+    initialSearch.comparePicks.length > 0 || initialSearch.query ? 'list' : 'map'
+  );
 
-  const [sortMode, setSortMode] = useState<SortMode>('time');
+  const [sortMode, setSortMode] = useState<SortMode>(initialSearch.sortMode);
   const [refreshTick, setRefreshTick] = useState(0);
   const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
-  const originLines = lineHighlight.filterOnly ? lineHighlight.lines.join(',') : '';
+  const appliedOriginLines = lineHighlight.filterOnly ? lineHighlight.lines : EMPTY_ORIGIN_LINES;
+  const originLines = appliedOriginLines.join(',');
+  const searchQuery = query.trim().replace(/\s+/g, ' ');
   const searchRequest = useMemo(
-    () => ({ office, filters, sortMode, originLines, refreshTick }),
-    [office, filters, sortMode, originLines, refreshTick]
+    () => ({ office, filters, sortMode, originLines, searchQuery, refreshTick }),
+    [office, filters, sortMode, originLines, searchQuery, refreshTick]
   );
   const [completedSearch, setCompletedSearch] = useState<{
     request: typeof searchRequest;
@@ -94,14 +154,70 @@ export default function App() {
   const displayedListings = searchData?.listings ?? EMPTY_LISTINGS;
   const displayedTotalCount = searchData?.total_listings_count ?? 0;
 
-  const [compareIds, setCompareIds] = useState<string[]>([]);
-  const [compareOpen, setCompareOpen] = useState(false);
-  const [compareLoading, setCompareLoading] = useState(false);
-  const [compareError, setCompareError] = useState<string | null>(null);
-  const [compareData, setCompareData] = useState<CompareResponse | null>(null);
+  const [comparePicks, setComparePicks] = useState(initialSearch.comparePicks);
+  const [compareOpen, setCompareOpen] = useState(initialSearch.compareOpen);
+  const [useSelectedRoutes, setUseSelectedRoutes] = useState(initialSearch.useSelectedRoutes);
+  const compareIds = useMemo(() => comparePicks.map((pick) => pick.listing_id), [comparePicks]);
+  const completedOffice = completedSearch?.request.office === office
+    ? completedSearch.data?.office
+    : undefined;
+  const compareLat = completedOffice?.lat ?? Number(office.lat.toFixed(5));
+  const compareLng = completedOffice?.lng ?? Number(office.lng.toFixed(5));
+  const compareRequest = useMemo(() => {
+    if (!compareOpen || compareIds.length < 2) return null;
+    return {
+      office: { lat: compareLat, lng: compareLng },
+      workdays: filters.workdays,
+      walkMaxM: filters.walkMaxM,
+      listingIds: compareIds,
+      routes: useSelectedRoutes
+        ? comparePicks.filter((pick) => pick.origin_station_id && pick.dest_station_id)
+        : [],
+      refreshTick,
+    };
+  }, [
+    compareOpen, compareIds, compareLat, compareLng, filters.workdays, filters.walkMaxM,
+    comparePicks, refreshTick, useSelectedRoutes,
+  ]);
+  const [completedCompare, setCompletedCompare] = useState<{
+    request: NonNullable<typeof compareRequest>;
+    data?: CompareResponse;
+    error?: string;
+  } | null>(null);
+  const comparison = completedCompare?.request === compareRequest ? completedCompare : null;
+
+  const shareUrl = useMemo(() => buildSharedSearchUrl(new URL(window.location.href), {
+    office,
+    activePresetId,
+    placeLabel: selectedPlaceLabel,
+    stationId: selectedStationId,
+    filters,
+    sortMode,
+    originLines: appliedOriginLines,
+    query: searchQuery,
+    comparePicks,
+    compareOpen,
+    useSelectedRoutes,
+  }), [
+    office, activePresetId, selectedPlaceLabel, selectedStationId, filters, sortMode,
+    appliedOriginLines, searchQuery, comparePicks, compareOpen, useSelectedRoutes,
+  ]);
+  const [shareFeedback, setShareFeedback] = useState<{ url: string; status: 'copied' | 'failed' } | null>(null);
+  const shareStatus = shareFeedback?.url === shareUrl.href ? shareFeedback.status : 'idle';
 
   const [reportListing, setReportListing] = useState<ListingResult | null>(null);
   const [reportInitialRent, setReportInitialRent] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (showShareLinkInAddress && window.location.href !== shareUrl.href) {
+      window.history.replaceState(window.history.state, '', shareUrl.href);
+    }
+    try {
+      window.localStorage.setItem(SAVED_SEARCH_KEY, shareUrl.search);
+    } catch {
+      // A share link can still be copied without browser storage.
+    }
+  }, [showShareLinkInAddress, shareUrl]);
 
   useEffect(() => {
     fetchPresets()
@@ -121,15 +237,23 @@ export default function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const { office, filters, sortMode, originLines } = searchRequest;
+    const { office, filters, sortMode, originLines, searchQuery } = searchRequest;
     const timer = window.setTimeout(() => {
-      searchCommute(office, filters, sortMode, originLines, controller.signal)
+      searchCommute(office, filters, sortMode, originLines, searchQuery, controller.signal)
         .then(({ data, telemetry }) => {
           if (controller.signal.aborted) return;
           setCompletedSearch({ request: searchRequest, data, telemetry });
           setSelectedListingId((prev) =>
             prev && data.listings.some((l) => l.id === prev) ? prev : null
           );
+          setComparePicks((picks) => {
+            if (picks.every((pick) => pick.origin_station_id)) return picks;
+            return picks.map((pick) => {
+              if (pick.origin_station_id) return pick;
+              const listing = data.listings.find((item) => item.id === pick.listing_id);
+              return listing ? routeSelection(listing) : pick;
+            });
+          });
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
@@ -146,48 +270,77 @@ export default function App() {
     };
   }, [searchRequest]);
 
+  useEffect(() => {
+    if (!compareRequest) return;
+    const controller = new AbortController();
+    const { office, workdays, walkMaxM, listingIds, routes } = compareRequest;
+    compareListings(office, workdays, walkMaxM, listingIds, routes, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setCompletedCompare({ request: compareRequest, data });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setCompletedCompare({
+          request: compareRequest,
+          error: error instanceof Error ? error.message : 'เปรียบเทียบไม่สำเร็จ',
+        });
+      });
+    return () => controller.abort();
+  }, [compareRequest]);
+
+  const handleChangeOffice = useCallback((next: OfficePoint) => {
+    if (next.lat === office.lat && next.lng === office.lng) return;
+    setOffice(next);
+    // Keep the shortlist when switching offices and refresh its saved routes.
+    setComparePicks((picks) => picks.map((pick) => ({
+      ...pick,
+      origin_station_id: '',
+      dest_station_id: '',
+    })));
+  }, [office]);
+
   const handleSelectPreset = useCallback((preset: OfficePreset) => {
     setActivePresetId(preset.id);
     setSelectedPlaceLabel(null);
-    setSelectedStation(null);
-    setOffice({ lat: preset.lat, lng: preset.lng });
-  }, []);
+    setSelectedStationId(null);
+    handleChangeOffice({ lat: preset.lat, lng: preset.lng });
+  }, [handleChangeOffice]);
 
   const handleSelectPlace = useCallback((place: PlaceResult) => {
     setActivePresetId(null);
-    setSelectedStation(null);
+    setSelectedStationId(null);
     setSelectedPlaceLabel(place.name);
-    setOffice({ lat: place.lat, lng: place.lng });
-  }, []);
+    handleChangeOffice({ lat: place.lat, lng: place.lng });
+  }, [handleChangeOffice]);
 
   const handleSelectStation = useCallback((station: Station) => {
     const meta = getLineMeta(station.line_code);
     const code = getStationShortCode(station.id);
     setActivePresetId(null);
-    setSelectedStation(station);
+    setSelectedStationId(station.id);
     setSelectedPlaceLabel(`${meta.shortLabelTH} · ${station.name_th} (${code})`);
-    setOffice({ lat: station.lat, lng: station.lng });
+    handleChangeOffice({ lat: station.lat, lng: station.lng });
     setLineHighlight((prev) => ({
       lines: [normalizeLineKey(station.line_code)],
       inspected: prev.inspected,
       fitTick: prev.fitTick,
       filterOnly: false,
     }));
-  }, []);
+  }, [handleChangeOffice]);
 
   const handleMoveOffice = useCallback((next: OfficePoint) => {
     setActivePresetId(null);
     setSelectedPlaceLabel(null);
-    setSelectedStation(null);
-    setOffice(next);
-  }, []);
+    setSelectedStationId(null);
+    handleChangeOffice(next);
+  }, [handleChangeOffice]);
 
   const handleLocateUser = useCallback((next: OfficePoint) => {
     setActivePresetId(null);
-    setSelectedStation(null);
+    setSelectedStationId(null);
     setSelectedPlaceLabel('ตำแหน่งปัจจุบันของฉัน');
-    setOffice(next);
-  }, []);
+    handleChangeOffice(next);
+  }, [handleChangeOffice]);
 
   const handleToggleHighlightLine = useCallback((lineKey: TransitLineKey) => {
     setLineHighlight((prev) => {
@@ -246,6 +399,7 @@ export default function App() {
 
   const handleResetFilters = useCallback(() => {
     setFilters(DEFAULT_FILTERS);
+    setQuery('');
     setLineHighlight((prev) => ({
       lines: [],
       inspected: null,
@@ -259,32 +413,26 @@ export default function App() {
   }, []);
 
   const handleToggleCompare = useCallback((id: string) => {
-    setCompareIds((prev) => {
-      if (prev.includes(id)) return prev.filter((item) => item !== id);
-      if (prev.length >= 3) return prev;
-      return [...prev, id];
+    const listing = displayedListings.find((item) => item.id === id);
+    setComparePicks((picks) => {
+      if (picks.some((pick) => pick.listing_id === id)) {
+        return picks.filter((pick) => pick.listing_id !== id);
+      }
+      if (!listing || picks.length >= 3) return picks;
+      return [...picks, routeSelection(listing)];
     });
-  }, []);
+  }, [displayedListings]);
 
-  const handleOpenCompare = useCallback(async () => {
-    if (compareIds.length < 2) return;
-    setCompareOpen(true);
-    setCompareLoading(true);
-    setCompareError(null);
+  const handleShare = useCallback(async () => {
+    const url = shareUrl.href;
     try {
-      const resp = await compareListings(
-        office,
-        filters.workdays,
-        filters.walkMaxM,
-        compareIds
-      );
-      setCompareData(resp);
-    } catch (err: unknown) {
-      setCompareError(err instanceof Error ? err.message : 'เปรียบเทียบไม่สำเร็จ');
-    } finally {
-      setCompareLoading(false);
+      await navigator.clipboard.writeText(url);
+      setShareFeedback({ url, status: 'copied' });
+    } catch {
+      setShowShareLinkInAddress(true);
+      setShareFeedback({ url, status: 'failed' });
     }
-  }, [compareIds, office, filters.workdays, filters.walkMaxM]);
+  }, [shareUrl]);
 
   const handleOpenReportFromDrawer = useCallback((listing: ListingResult) => {
     setReportInitialRent(null);
@@ -312,6 +460,7 @@ export default function App() {
     filters.workdays !== DEFAULT_FILTERS.workdays ||
     filters.walkMaxM !== DEFAULT_FILTERS.walkMaxM ||
     filters.propertyType !== 'all' ||
+    searchQuery !== '' ||
     lineHighlight.filterOnly;
 
   const activeFilterTags = useMemo(() => {
@@ -427,7 +576,7 @@ export default function App() {
           onClearHighlightedLines={handleClearHighlightedLines}
           filterByHighlightedLines={lineHighlight.filterOnly}
           onToggleFilterByHighlightedLines={handleToggleFilterByHighlightedLines}
-          selectedStationId={selectedStation?.id ?? null}
+          selectedStationId={selectedStationId}
           reachableStations={stationData?.reachable_stations ?? EMPTY_REACHABLE_STATIONS}
           listings={displayedListings}
           selectedListingId={selectedListingId}
@@ -447,13 +596,17 @@ export default function App() {
           totalListingsCount={displayedTotalCount}
           sortMode={sortMode}
           onChangeSortMode={setSortMode}
+          query={query}
+          onQueryChange={setQuery}
           selectedListingId={selectedListingId}
           onSelectListing={handleSelectListing}
           compareIds={compareIds}
           onToggleCompare={handleToggleCompare}
-          onClearCompare={() => setCompareIds([])}
-          onOpenCompare={handleOpenCompare}
+          onClearCompare={() => setComparePicks([])}
+          onOpenCompare={() => setCompareOpen(true)}
           onOpenReportPrice={handleOpenReportFromDrawer}
+          onShare={handleShare}
+          shareStatus={compareOpen ? 'idle' : shareStatus}
           activeFilterTags={activeFilterTags}
           loading={loading}
           searchFailed={Boolean(error)}
@@ -500,10 +653,14 @@ export default function App() {
       {/* Compare 2-3 Locations Modal with Interactive Real-Rent Inputs */}
       <CompareModal
         open={compareOpen}
-        loading={compareLoading}
-        error={compareError}
-        data={compareData}
+        loading={compareOpen && comparison === null}
+        error={comparison?.error ?? null}
+        data={comparison?.data ?? null}
+        useSelectedRoutes={useSelectedRoutes}
+        onChangeUseSelectedRoutes={setUseSelectedRoutes}
         onClose={() => setCompareOpen(false)}
+        onShare={handleShare}
+        shareStatus={shareStatus}
         onSharePrice={handleSharePriceFromCompare}
       />
 

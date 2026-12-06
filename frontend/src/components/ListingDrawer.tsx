@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bike,
   Check,
   Clock,
   ExternalLink,
   Footprints,
+  Link2,
   MapPin,
   MessageSquarePlus,
   Plus,
@@ -21,6 +22,8 @@ import {
   type ZoneColor,
 } from '../types/commute';
 import { buildGoogleMapsUrl, getRealPriceLinks } from '../utils/externalLinks';
+import { formatRentSnapshotDate, getListingRentRange } from '../utils/rentPricing';
+import { SHARED_SEARCH_QUERY_LIMIT } from '../utils/sharedSearch';
 import { getLineMeta, getStationShortCode } from '../utils/transitLines';
 
 interface ActiveFilterTag {
@@ -34,6 +37,10 @@ interface ListingDrawerProps {
   totalListingsCount: number;
   sortMode: SortMode;
   onChangeSortMode: (mode: SortMode) => void;
+  query: string;
+  onQueryChange: (value: string) => void;
+  onShare: () => void;
+  shareStatus: 'idle' | 'copied' | 'failed';
   selectedListingId: string | null;
   onSelectListing: (listing: ListingResult) => void;
   compareIds: string[];
@@ -60,6 +67,10 @@ export function ListingDrawer({
   totalListingsCount,
   sortMode,
   onChangeSortMode,
+  query,
+  onQueryChange,
+  onShare,
+  shareStatus,
   selectedListingId,
   onSelectListing,
   compareIds,
@@ -71,32 +82,17 @@ export function ListingDrawer({
   loading,
   searchFailed,
 }: ListingDrawerProps) {
-  const [filterText, setFilterText] = useState('');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [listings, sortMode, filterText]);
-
-  const filtered = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
-    return q
-      ? listings.filter(
-          (l) =>
-            l.title_th.toLowerCase().includes(q) ||
-            l.title_en.toLowerCase().includes(q) ||
-            l.origin_station.name_th.toLowerCase().includes(q) ||
-            l.origin_station.name_en.toLowerCase().includes(q) ||
-            l.district.toLowerCase().includes(q)
-        )
-      : listings;
-  }, [listings, filterText]);
+  }, [listings]);
 
   // Smoothly expand & scroll to a listing when selected via map pin click
   useEffect(() => {
     if (!selectedListingId) return;
-    const idx = filtered.findIndex((item) => item.id === selectedListingId);
+    const idx = listings.findIndex((item) => item.id === selectedListingId);
     if (idx < 0) return;
     if (idx >= visibleCount) {
       setVisibleCount(idx + PAGE_SIZE);
@@ -108,13 +104,10 @@ export function ListingDrawer({
       }
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [selectedListingId, filtered, visibleCount]);
+  }, [selectedListingId, listings, visibleCount]);
 
-  const visibleItems = filtered.slice(0, visibleCount);
-  const displayTotal = filterText.trim()
-    ? filtered.length
-    : Math.max(totalListingsCount, listings.length);
-  const hasMoreMatches = !loading && totalListingsCount > listings.length;
+  const visibleItems = listings.slice(0, visibleCount);
+  const hasMoreMatches = !loading && !searchFailed && totalListingsCount > listings.length;
 
   return (
     <aside className="flex h-full w-full flex-col border-l border-slate-200/80 bg-slate-50/70 lg:w-[396px] lg:shrink-0">
@@ -125,11 +118,23 @@ export function ListingDrawer({
             <h2 className="text-sm font-bold text-slate-900">ที่พักที่ตรงเงื่อนไข</h2>
             {!loading && !searchFailed && (
               <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-bold tabular-nums text-indigo-700">
-                {displayTotal.toLocaleString()}
+                {totalListingsCount.toLocaleString()}
               </span>
             )}
           </div>
-          <span className="text-[11px] text-slate-400">คลิกการ์ดเพื่อดูเส้นทาง</span>
+          <button
+            type="button"
+            onClick={onShare}
+            aria-label="คัดลอกลิงก์การค้นหา"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            {shareStatus === 'copied' ? <Check aria-hidden="true" className="h-3.5 w-3.5" /> : <Link2 aria-hidden="true" className="h-3.5 w-3.5" />}
+            {shareStatus === 'copied' ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}
+          </button>
+        </div>
+        <div role="status" className={shareStatus === 'failed' ? 'mt-1 text-[11px] text-rose-700' : 'sr-only'}>
+          {shareStatus === 'copied' && 'คัดลอกลิงก์การค้นหาแล้ว'}
+          {shareStatus === 'failed' && 'คัดลอกลิงก์ไม่ได้ ลองคัดลอกจากแถบที่อยู่'}
         </div>
 
         {/* 3-Tab Segmented Sort */}
@@ -177,17 +182,17 @@ export function ListingDrawer({
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            placeholder="กรองชื่อที่พักหรือสถานีในผลลัพธ์"
-            aria-label="กรองชื่อที่พักหรือสถานีในผลลัพธ์"
+            value={query}
+            onChange={(e) => onQueryChange(Array.from(e.target.value).slice(0, SHARED_SEARCH_QUERY_LIMIT).join(''))}
+            placeholder="ค้นหาชื่อที่พัก สถานี หรือย่าน"
+            aria-label="ค้นหาชื่อที่พัก สถานี หรือย่าน"
             className="w-full rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 transition focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
           />
-          {filterText && (
+          {query && (
             <button
               type="button"
-              onClick={() => setFilterText('')}
-              aria-label="ล้างคำค้นหาในรายการ"
+              onClick={() => onQueryChange('')}
+              aria-label="ล้างคำค้นหา"
               className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
             >
               <X className="h-3.5 w-3.5" />
@@ -197,7 +202,7 @@ export function ListingDrawer({
 
         {hasMoreMatches && (
           <p className="mt-1.5 text-[11px] text-slate-500">
-            โหลดแล้ว {listings.length.toLocaleString()} จาก {totalListingsCount.toLocaleString()} แห่ง
+            แสดงได้ {listings.length.toLocaleString()} จาก {totalListingsCount.toLocaleString()} แห่ง ลองเพิ่มตัวกรองเพื่อให้ผลแคบลง
           </p>
         )}
 
@@ -238,7 +243,9 @@ export function ListingDrawer({
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-7 text-center">
             <p className="text-sm font-semibold text-slate-800">ไม่พบที่พักที่ตรงเงื่อนไข</p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              ลองเพิ่มเวลาเดินทางสูงสุด ขยายงบ หรือเปลี่ยนสายรถไฟฟ้าที่กรอง
+              {query.trim()
+                ? 'ลองเปลี่ยนหรือล้างคำค้นหา หรือขยายเงื่อนไข'
+                : 'ลองเพิ่มเวลาเดินทางสูงสุด ขยายงบ หรือเปลี่ยนสายรถไฟฟ้าที่กรอง'}
             </p>
           </div>
         ) : (
@@ -248,35 +255,15 @@ export function ListingDrawer({
               const isCompared = compareIds.includes(item.id);
               const canAddMore = compareIds.length < 3 || isCompared;
               const isVerified = item.price_status === 'verified';
-              const estRent = item.estimated_rent_thb ?? 0;
-              const isPortalBuilding =
-                !isVerified && item.price_tier === 'portal_building' && estRent > 0;
-              const isHarCalibrated =
-                !isVerified && item.price_tier === 'market_har' && estRent > 0;
-              const isKaggleMatched =
-                !isVerified && item.price_tier === 'market_kaggle' && estRent > 0;
-              const hasBuildingMarketPrice =
-                isPortalBuilding || isHarCalibrated || isKaggleMatched;
-              const estMin = item.estimated_rent_min_thb || estRent;
-              const estMax = item.estimated_rent_max_thb || estRent;
-              const monthlyTotal = item.monthly_total_thb ?? (
-                isVerified ? item.cost.true_monthly_cost_thb : estRent + item.cost.monthly_commute_thb
-              );
+              const rent = getListingRentRange(item);
+              const rentDate = formatRentSnapshotDate(rent?.updatedAt);
+              const commute = item.cost.monthly_commute_thb;
+              const monthlyTotal = item.monthly_total_thb ?? (rent ? rent.median + commute : 0);
               const stBench = item.station_rent_benchmark;
               const isDirect = item.route.station_ids.length <= 1;
               const priceLinks = getRealPriceLinks(item);
               const lineMeta = getLineMeta(item.origin_station.line_code);
               const stCode = getStationShortCode(item.origin_station.id);
-
-              const sourceBadgeText = isVerified
-                ? `ผู้เช่ายืนยัน (${item.verified_report_count})`
-                : isPortalBuilding
-                  ? `${item.price_source}${(item.portal_sample_count ?? 0) > 1 ? ` · ${item.portal_sample_count}` : ''}`
-                  : isHarCalibrated
-                    ? 'HAR'
-                    : isKaggleMatched
-                      ? 'Kaggle'
-                      : '';
 
               return (
                 <article
@@ -327,7 +314,7 @@ export function ListingDrawer({
                     className={`mt-2.5 flex items-center justify-between gap-2 rounded-xl px-3 py-2 ${
                       isVerified
                         ? 'bg-emerald-50/75 ring-1 ring-emerald-200/60'
-                        : hasBuildingMarketPrice
+                        : rent
                           ? 'bg-slate-50/95 ring-1 ring-slate-200/70'
                           : 'bg-slate-50/80'
                     }`}
@@ -337,7 +324,7 @@ export function ListingDrawer({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
                             <ShieldCheck className="h-3 w-3 shrink-0" />
-                            <span>เช่าจริง · {sourceBadgeText}</span>
+                            <span>ผู้เช่ายืนยัน ({item.verified_report_count})</span>
                           </div>
                           <div className="text-[17px] font-extrabold tracking-tight tabular-nums text-slate-900">
                             ฿{item.monthly_rent_thb.toLocaleString()}
@@ -350,47 +337,35 @@ export function ListingDrawer({
                             ฿{monthlyTotal.toLocaleString()}
                           </div>
                           <div className="text-[10px] text-amber-700">
-                            +เดินทาง ฿{item.cost.monthly_commute_thb.toLocaleString()}
+                            +เดินทาง ฿{commute.toLocaleString()}
                           </div>
                         </div>
                       </>
-                    ) : hasBuildingMarketPrice ? (
-                      <>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-[10px] font-semibold text-teal-700">
-                            <span>ค่าเช่าอ้างอิง</span>
-                            <span className="rounded bg-teal-100/80 px-1.5 py-0.2 text-[9px] font-bold text-teal-800">
-                              {sourceBadgeText}
-                            </span>
+                    ) : rent ? (
+                      <div className="w-full min-w-0">
+                        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-2 tabular-nums">
+                          <div>
+                            <div className="text-[10px] font-semibold text-teal-700">ค่าเช่าอ้างอิง / ด.</div>
+                            <div className="text-[15px] font-bold text-slate-900">฿{rent.median.toLocaleString()}</div>
+                            <div className="text-[10px] text-slate-500">+เดินทาง ฿{commute.toLocaleString()}</div>
                           </div>
-                          <div className="text-[16px] font-extrabold tracking-tight tabular-nums text-slate-900">
-                            {isPortalBuilding &&
-                            item.price_source === 'RentHub' &&
-                            estMin > 0 &&
-                            estMax > estMin
-                              ? `฿${estMin.toLocaleString()}–฿${estMax.toLocaleString()}`
-                              : `฿${estRent.toLocaleString()}`}
-                            <span className="text-[11px] font-medium text-slate-400">/ด.</span>
-                          </div>
-                        </div>
-                        <div className="shrink-0 text-right tabular-nums">
-                          <div className="text-[10px] text-slate-500">เช่า + เดินทาง / ด.</div>
-                          <div className="text-sm font-extrabold text-indigo-700">
-                            ~฿{monthlyTotal.toLocaleString()}
-                          </div>
-                          <div
-                            className={`text-[10px] ${
-                              item.cost.monthly_commute_thb > 0
-                                ? 'text-slate-500'
-                                : 'text-emerald-700'
-                            }`}
-                          >
-                            {item.cost.monthly_commute_thb === 0
-                              ? 'เดินถึงฟรี'
-                              : `+เดินทาง ฿${item.cost.monthly_commute_thb.toLocaleString()}`}
+                          <div className="text-right">
+                            <div className="text-[10px] text-slate-500">เช่า + เดินทาง / ด.</div>
+                            <div className="text-sm font-extrabold tracking-tight text-indigo-700">
+                              {rent.max > rent.min
+                                ? `฿${(rent.min + commute).toLocaleString()}–${(rent.max + commute).toLocaleString()}`
+                                : `~฿${monthlyTotal.toLocaleString()}`}
+                            </div>
+                            {rent.max > rent.min && (
+                              <div className="text-[10px] text-slate-500">ค่ากลาง ฿{monthlyTotal.toLocaleString()}</div>
+                            )}
                           </div>
                         </div>
-                      </>
+                        <div className="mt-1.5 flex flex-wrap gap-x-2 border-t border-slate-200/80 pt-1 text-[10px] text-slate-500">
+                          <span className="font-semibold text-teal-700">{rent.source}</span>
+                          {rentDate && <span>ข้อมูล {rentDate}</span>}
+                        </div>
+                      </div>
                     ) : (
                       <>
                         <div className="min-w-0">
@@ -587,14 +562,14 @@ export function ListingDrawer({
               );
             })}
 
-            {visibleCount < filtered.length && (
+            {visibleCount < listings.length && (
               <button
                 type="button"
                 onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
                 className="w-full rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50"
               >
-                แสดงเพิ่มอีก {Math.min(PAGE_SIZE, filtered.length - visibleCount)} แห่ง (เหลือ{' '}
-                {(filtered.length - visibleCount).toLocaleString()} แห่ง)
+                แสดงเพิ่มอีก {Math.min(PAGE_SIZE, listings.length - visibleCount)} แห่ง (เหลือ{' '}
+                {(listings.length - visibleCount).toLocaleString()} แห่ง)
               </button>
             )}
           </>
@@ -612,7 +587,7 @@ export function ListingDrawer({
               <div className="text-[11px] text-slate-500">
                 {compareIds.length < 2
                   ? 'เลือกอีกอย่างน้อย 1 แห่งเพื่อเปรียบเทียบ'
-                  : 'เทียบค่าเช่าจริง + ค่าเดินทาง + เวลาต่อเดือน'}
+                  : 'เทียบค่าเช่า ค่าเดินทาง และเวลาต่อเดือน'}
               </div>
             </div>
             <div className="flex items-center gap-1.5">

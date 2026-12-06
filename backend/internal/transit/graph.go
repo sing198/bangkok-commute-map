@@ -174,10 +174,19 @@ type pqItem struct {
 
 type priorityQueue []pqItem
 
-func (pq priorityQueue) Len() int           { return len(pq) }
-func (pq priorityQueue) Less(i, j int) bool { return pq[i].dist < pq[j].dist }
-func (pq priorityQueue) Swap(i, j int)      { pq[i], pq[j] = pq[j], pq[i] }
-func (pq *priorityQueue) Push(x any)        { *pq = append(*pq, x.(pqItem)) }
+func (pq priorityQueue) Len() int { return len(pq) }
+func (pq priorityQueue) Less(i, j int) bool {
+	a, b := pq[i], pq[j]
+	if a.dist != b.dist {
+		return a.dist < b.dist
+	}
+	if a.key.stationID != b.key.stationID {
+		return a.key.stationID < b.key.stationID
+	}
+	return a.key.lineCode < b.key.lineCode
+}
+func (pq priorityQueue) Swap(i, j int) { pq[i], pq[j] = pq[j], pq[i] }
+func (pq *priorityQueue) Push(x any)   { *pq = append(*pq, x.(pqItem)) }
 func (pq *priorityQueue) Pop() any {
 	old := *pq
 	n := len(old)
@@ -240,7 +249,9 @@ func (g *Graph) ReachableToDest(destID string, maxRailMinutes int) (map[string]R
 		if maxRailMinutes >= 0 && d > maxRailMinutes {
 			continue
 		}
-		if prevD, exists := bestDistByStation[k.stationID]; !exists || d < prevD {
+		// Use the same state when searches for this destination explore different distance bounds.
+		prevD, exists := bestDistByStation[k.stationID]
+		if !exists || d < prevD || d == prevD && k.lineCode < bestByStation[k.stationID].lineCode {
 			bestDistByStation[k.stationID] = d
 			bestByStation[k.stationID] = k
 		}
